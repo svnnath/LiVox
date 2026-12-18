@@ -1062,11 +1062,37 @@ pub struct WindowPlace {
     pub maximized: bool,
 }
 
+/// The colors of LiVox's own interface (Settings › General). Like the language, it belongs to
+/// this copy of LiVox and not to a profile.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum Theme {
+    #[default]
+    ModernDark,
+    ModernLight,
+    ViceCity,
+    ViceCityLight,
+}
+
+impl Theme {
+    pub const ALL: [Self; 4] = [Self::ModernDark, Self::ModernLight, Self::ViceCity, Self::ViceCityLight];
+
+    /// A name, not translated.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::ModernDark => "Modern Dark",
+            Self::ModernLight => "Modern Light",
+            Self::ViceCity => "Vice City",
+            Self::ViceCityLight => "Vice City Light",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     /// `None` follows the Windows display language.
     pub language: Option<Language>,
+    pub theme: Theme,
     /// Keep the livox window out of every capture, including its own preview.
     pub hide_from_capture: bool,
     /// Minimizing hides the window; the tray icon brings it back.
@@ -1206,6 +1232,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             language: None,
+            theme: Theme::ModernDark,
             hide_from_capture: true,
             minimize_to_tray: false,
             notifications: false,
@@ -1418,6 +1445,7 @@ impl Config {
         config.preview_fps_upgraded = true;
         config.migrate_to_scenes();
         config.language = keep.language;
+        config.theme = keep.theme;
         config.window = keep.window;
         config.last_recording = keep.last_recording.clone();
         config.last_recording_on_disk = keep.last_recording_on_disk.clone();
@@ -2765,14 +2793,24 @@ mod tests {
         if cfg!(windows) {
             assert!(json.contains("dpapi:"));
         }
-        let keep = Config { language: Some(Language::German), skipped_version: Some("9.9".into()), profile: Some("Mine".into()), ..Config::default() };
+        let keep = Config { language: Some(Language::German), theme: Theme::ViceCityLight, skipped_version: Some("9.9".into()), profile: Some("Mine".into()), ..Config::default() };
         let back = Config::from_profile_json(&json, &keep).unwrap();
         assert_eq!(back.stream.key, "live_main");
         assert_eq!((back.language, back.skipped_version.as_deref(), back.profile.as_deref()), (Some(Language::German), Some("9.9"), Some("Mine")));
+        assert_eq!(back.theme, Theme::ViceCityLight, "the theme is this copy's, not the profile's");
         assert!(back.window.is_none() && back.last_recording.is_none(), "this copy's, from `keep`");
         let export = config.profile_export_json().unwrap();
         assert!(!export.contains("live_main") && !export.contains("dpapi:"), "{export}");
         assert!(Config::from_profile_json("not json", &keep).is_none());
+    }
+
+    #[test]
+    fn the_theme_is_saved_and_older_settings_load_as_modern_dark() {
+        assert_eq!(Config::parse(r#"{"fps": 48}"#).unwrap().theme, Theme::ModernDark);
+        let config = Config { theme: Theme::ViceCity, ..Config::default() };
+        let json = serde_json::to_string(&config).unwrap();
+        assert!(json.contains(r#""theme":"ViceCity""#), "{json}");
+        assert_eq!(Config::parse(&json).unwrap().theme, Theme::ViceCity);
     }
 
     #[test]

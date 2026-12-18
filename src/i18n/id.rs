@@ -113,6 +113,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Downloading…", "Mengunduh…"),
     ("Update now", "Perbarui sekarang"),
     ("Language", "Bahasa"),
+    ("Theme", "Tema"),
     ("Automatic (system language)", "Otomatis (bahasa sistem)"),
     ("System Tray", "Baki Sistem"),
     ("Minimize to the system tray", "Perkecil ke baki sistem"),

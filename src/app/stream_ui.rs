@@ -80,11 +80,11 @@ fn clock_text(secs: u64) -> String {
 /// A target's state, as a colour and a word.
 fn state_look(state: &StreamConnectionState) -> (Color32, String) {
     match state {
-        StreamConnectionState::Live => (GREEN, "LIVE".to_owned()),
-        StreamConnectionState::Connecting => (AMBER, tr!("Conectando…", "Connecting…").to_owned()),
-        StreamConnectionState::Reconnecting(n) => (AMBER, format!("{} (#{n})", tr!("Reconectando…", "Reconnecting…"))),
-        StreamConnectionState::Failed(_) => (RED, tr!("Error de transmisión", "Stream error").to_owned()),
-        StreamConnectionState::Stopped => (TEXT_FAINT, tr!("Detenido", "Stopped").to_owned()),
+        StreamConnectionState::Live => (pal().green, "LIVE".to_owned()),
+        StreamConnectionState::Connecting => (pal().amber, tr!("Conectando…", "Connecting…").to_owned()),
+        StreamConnectionState::Reconnecting(n) => (pal().amber, format!("{} (#{n})", tr!("Reconectando…", "Reconnecting…"))),
+        StreamConnectionState::Failed(_) => (pal().red, tr!("Error de transmisión", "Stream error").to_owned()),
+        StreamConnectionState::Stopped => (pal().text_faint, tr!("Detenido", "Stopped").to_owned()),
     }
 }
 
@@ -259,11 +259,11 @@ impl App {
             // Healthy: live and bytes going out, not just connected.
             let live = states.iter().filter(|s| s.as_ref().is_some_and(|s| matches!(s.health(now), Some(StreamHealth::Flowing(k)) if k > 0))).count();
             let color = if states.iter().any(|s| s.as_ref().is_none_or(|s| matches!(s.state, StreamConnectionState::Failed(_)))) {
-                RED
+                pal().red
             } else if live < states.len() {
-                AMBER
+                pal().amber
             } else {
-                GREEN
+                pal().green
             };
             let text = format!("+{live}/{}", states.len());
             let label = ui.add(egui::Label::new(RichText::new(text).small().color(color)).sense(Sense::click()));
@@ -273,9 +273,9 @@ impl App {
             }
         }
         if self.stream_ui.flushing {
-            ui.label(RichText::new(self.flush_text()).small().color(AMBER));
+            ui.label(RichText::new(self.flush_text()).small().color(pal().amber));
         } else if let Some(delay) = session.shared.outputs.lock().unwrap().delay_status() {
-            ui.label(RichText::new(tr!("Retraso {} s", "Delay {} s", delay.target_secs)).small().color(TEXT_SECONDARY));
+            ui.label(RichText::new(tr!("Retraso {} s", "Delay {} s", delay.target_secs)).small().color(pal().text_secondary));
         }
     }
 
@@ -327,7 +327,7 @@ impl App {
                     ui.add_space(6.0);
                     group_title(ui, tr!("Destinos de transmisión", "Streaming Targets"));
                     if rows.is_empty() {
-                        ui.label(RichText::new(tr!("Sin transmisión", "Not streaming")).color(TEXT_SECONDARY));
+                        ui.label(RichText::new(tr!("Sin transmisión", "Not streaming")).color(pal().text_secondary));
                     }
                     for row in &rows {
                         if let Some(action) = self.stats_target(ui, row, &base) {
@@ -411,7 +411,7 @@ impl App {
             ui.end_row();
             ui.label(tr!("Fotogramas omitidos (retraso de codificación)", "Skipped Frames (encoding lag)"));
             let pct = share(lagged, encoded + lagged);
-            ui.label(RichText::new(format!("{lagged} ({pct:.1} %)")).color(if lagged > 0 { AMBER } else { TEXT }));
+            ui.label(RichText::new(format!("{lagged} ({pct:.1} %)")).color(if lagged > 0 { pal().amber } else { pal().text }));
             ui.end_row();
         });
     }
@@ -423,14 +423,14 @@ impl App {
         inset_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
             let (color, state) = match (&row.status, &row.error) {
-                (_, Some(_)) => (RED, tr!("Error de transmisión", "Stream error").to_owned()),
+                (_, Some(_)) => (pal().red, tr!("Error de transmisión", "Stream error").to_owned()),
                 (Some(s), None) => {
                     let (color, text) = state_look(&s.state);
                     // Live, but not sending (yet): amber, like the status bar.
                     let waiting = matches!(s.health(Instant::now()), Some(StreamHealth::Starting | StreamHealth::Stalled(_)));
-                    (if waiting { AMBER } else { color }, text)
+                    (if waiting { pal().amber } else { color }, text)
                 }
-                (None, None) => (TEXT_FAINT, tr!("Detenido", "Stopped").to_owned()),
+                (None, None) => (pal().text_faint, tr!("Detenido", "Stopped").to_owned()),
             };
             ui.horizontal(|ui| {
                 let (dot, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
@@ -452,7 +452,7 @@ impl App {
                 });
             });
             if let Some(e) = &row.error {
-                ui.add(egui::Label::new(RichText::new(e).small().color(RED)).wrap());
+                ui.add(egui::Label::new(RichText::new(e).small().color(pal().red)).wrap());
             }
             let Some(status) = &row.status else { return };
             let (sent0, dropped0) = base.targets.get(&row.id).copied().unwrap_or((0, 0));
@@ -468,7 +468,7 @@ impl App {
                     share(dropped, sent + dropped)
                 ))
                 .small()
-                .color(if dropped > 0 || color == AMBER { AMBER } else { TEXT_SECONDARY }),
+                .color(if dropped > 0 || color == pal().amber { pal().amber } else { pal().text_secondary }),
             );
         });
         // The delay is the same for every target: shown once, under the main one.
@@ -480,7 +480,7 @@ impl App {
             } else {
                 tr!("Retraso de la transmisión: {} s (en búfer {:.1} s)", "Stream delay: {} s ({:.1} s buffered)", delay.target_secs, delay.buffered_secs)
             };
-            ui.label(RichText::new(text).small().color(if delay.flushing { AMBER } else { TEXT_SECONDARY }));
+            ui.label(RichText::new(text).small().color(if delay.flushing { pal().amber } else { pal().text_secondary }));
         }
         ui.add_space(3.0);
         action
@@ -497,21 +497,21 @@ impl App {
                         (outputs.recorded(), outputs.file_paused(), outputs.audio_tracks())
                     };
                     let state = if paused { tr!("En pausa", "Paused") } else { tr!("Grabando", "Recording") };
-                    ui.label(RichText::new(format!("{state} · {}", clock_text(recorded.as_secs()))).color(if paused { AMBER } else { RED }));
+                    ui.label(RichText::new(format!("{state} · {}", clock_text(recorded.as_secs()))).color(if paused { pal().amber } else { pal().red }));
                     ui.end_row();
                     ui.label(tr!("Pistas de audio", "Audio Tracks"));
                     ui.label(tracks.to_string());
                 }
                 _ => {
-                    ui.label(RichText::new(tr!("Detenido", "Stopped")).color(TEXT_SECONDARY));
+                    ui.label(RichText::new(tr!("Detenido", "Stopped")).color(pal().text_secondary));
                 }
             }
             ui.end_row();
             ui.label(tr!("Búfer de repetición", "Replay Buffer"));
             if self.is_replaying() {
-                ui.label(RichText::new(tr!("Activo ({} s)", "Active ({} s)", self.config.replay_seconds)).color(ACCENT_BRIGHT));
+                ui.label(RichText::new(tr!("Activo ({} s)", "Active ({} s)", self.config.replay_seconds)).color(pal().accent_bright));
             } else {
-                ui.label(RichText::new(tr!("Detenido", "Stopped")).color(TEXT_SECONDARY));
+                ui.label(RichText::new(tr!("Detenido", "Stopped")).color(pal().text_secondary));
             }
             ui.end_row();
         });
@@ -542,7 +542,7 @@ pub(super) fn multistream_settings(ui: &mut egui::Ui, stream: &mut StreamConfig,
             "One encode sent at once to every enabled target. If one fails, the others go on."
         ))
         .small()
-        .color(TEXT_SECONDARY),
+        .color(pal().text_secondary),
     );
     let services: Vec<StreamService> = StreamService::ALL.into_iter().filter(|s| *s != StreamService::TikTokLive).collect();
     let mut remove = None;

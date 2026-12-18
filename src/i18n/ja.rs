@@ -141,6 +141,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Downloading…", "ダウンロード中…"),
     ("Update now", "今すぐ更新"),
     ("Language", "言語"),
+    ("Theme", "テーマ"),
     ("Automatic (system language)", "自動 (システムの言語)"),
     ("System Tray", "システムトレイ"),
     ("Minimize to the system tray", "システムトレイに最小化"),

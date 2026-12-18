@@ -144,6 +144,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Downloading…", "Загрузка…"),
     ("Update now", "Обновить сейчас"),
     ("Language", "Язык"),
+    ("Theme", "Тема"),
     ("Automatic (system language)", "Автоматически (язык системы)"),
     ("System Tray", "Системный трей"),
     ("Minimize to the system tray", "Сворачивать в системный трей"),

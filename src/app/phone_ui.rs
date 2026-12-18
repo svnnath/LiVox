@@ -114,7 +114,7 @@ fn notice_text(notice: &Notice) -> (String, bool) {
 fn copy_row(ui: &mut egui::Ui, label: &str, value: &str) {
     ui.label(label);
     ui.horizontal(|ui| {
-        ui.add(egui::Label::new(RichText::new(value).monospace().color(TEXT)).selectable(true).truncate()).on_hover_text(value);
+        ui.add(egui::Label::new(RichText::new(value).monospace().color(pal().text)).selectable(true).truncate()).on_hover_text(value);
         if ui.small_button(tr!("Copiar", "Copy")).clicked() {
             ui.ctx().copy_text(value.to_owned());
         }
@@ -280,11 +280,11 @@ impl App {
                 self.start_phone();
             }
             let (color, text) = match state.as_ref().map(|s| &s.mirroring) {
-                None => (TEXT_FAINT, tr!("Detenido", "Stopped").to_owned()),
-                Some(None) => (AMBER, tr!("Esperando al teléfono…", "Waiting for phone…").to_owned()),
+                None => (pal().text_faint, tr!("Detenido", "Stopped").to_owned()),
+                Some(None) => (pal().amber, tr!("Esperando al teléfono…", "Waiting for phone…").to_owned()),
                 Some(Some(m)) => match m.size {
-                    Some((w, h)) if m.fps > 0.0 => (GREEN, tr!("Conectado · {}×{} · {} fps", "Connected · {}×{} · {} fps", w, h, m.fps.round())),
-                    _ => (GREEN, tr!("Conectado · esperando la imagen…", "Connected · waiting for the picture…").to_owned()),
+                    Some((w, h)) if m.fps > 0.0 => (pal().green, tr!("Conectado · {}×{} · {} fps", "Connected · {}×{} · {} fps", w, h, m.fps.round())),
+                    _ => (pal().green, tr!("Conectado · esperando la imagen…", "Connected · waiting for the picture…").to_owned()),
                 },
             };
             ui.label(RichText::new(format!("•  {text}")).color(color));
@@ -294,17 +294,17 @@ impl App {
                 Some(app) => format!("{}  ·  {app}", m.peer),
                 None => m.peer.to_string(),
             };
-            ui.label(RichText::new(from).small().color(TEXT_FAINT));
+            ui.label(RichText::new(from).small().color(pal().text_faint));
         }
         if let Some(e) = &self.phone.error {
-            ui.add(egui::Label::new(RichText::new(e).color(RED)).wrap());
+            ui.add(egui::Label::new(RichText::new(e).color(pal().red)).wrap());
         }
         if let Some(notice) = state.as_ref().and_then(|s| s.notice.as_ref()) {
             let (text, error) = notice_text(notice);
-            ui.add(egui::Label::new(RichText::new(text).color(if error { RED } else { AMBER })).wrap());
+            ui.add(egui::Label::new(RichText::new(text).color(if error { pal().red } else { pal().amber })).wrap());
         }
         if self.phone.late_audio && self.is_session_active() {
-            ui.label(RichText::new(tr!("El audio del teléfono se unirá a la próxima grabación o transmisión.", "Phone Audio joins the next recording or stream.")).small().color(TEXT_SECONDARY));
+            ui.label(RichText::new(tr!("El audio del teléfono se unirá a la próxima grabación o transmisión.", "Phone Audio joins the next recording or stream.")).small().color(pal().text_secondary));
         }
         ui.add_space(6.0);
 
@@ -337,7 +337,7 @@ impl App {
                             "No se encontró ninguna red. Conecta el ordenador a la Wi-Fi o activa el anclaje USB.",
                             "No network found. Connect the computer to Wi-Fi or turn on USB tethering."
                         ))
-                        .color(TEXT_SECONDARY))
+                        .color(pal().text_secondary))
                         .wrap());
                     });
                 }
@@ -418,7 +418,7 @@ impl App {
             ),
         ];
         for (n, line) in guide.iter().enumerate() {
-            ui.add(egui::Label::new(RichText::new(format!("{}.  {line}", n + 1)).color(TEXT_SECONDARY)).wrap());
+            ui.add(egui::Label::new(RichText::new(format!("{}.  {line}", n + 1)).color(pal().text_secondary)).wrap());
         }
         ui.add_space(4.0);
         ui.add(
@@ -427,7 +427,7 @@ impl App {
                     "Conecta el USB y activa el anclaje USB (Android) o el Punto de acceso personal por USB (iPhone) para una conexión por cable estable.",
                     "Plug in USB and turn on USB Tethering (Android) or Personal Hotspot over USB (iPhone) for a steady wired connection."
                 ))
-                .color(ACCENT_BRIGHT),
+                .color(pal().accent_bright),
             )
             .wrap(),
         );

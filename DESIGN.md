@@ -155,6 +155,8 @@ Yang secara eksplisit ditolak: palet abu-biru Yami/Qt OBS lama dan blok seleksi 
 
 ## Colors
 
+> **Catatan (Desember 2026):** palet charcoal di bawah sudah diganti empat tema yang bisa dipilih di Settings › General: Modern Dark (default), Modern Light, Vice City, dan Vice City Light. Nilai warna tiap tema ada di `src/app/theme.rs` dan `docs/superpowers/specs/2026-12-18-themes-design.md`. Peran warna di bawah (void, surface, primary, tally red, dan seterusnya) tetap berlaku, tetapi kode hex-nya sekarang milik tema Classic yang sudah dihapus.
+
 Matte charcoal hangat dengan dua aksen kalem yang masing-masing punya satu tugas; warna lain adalah semantik siaran.
 
 ### Primary

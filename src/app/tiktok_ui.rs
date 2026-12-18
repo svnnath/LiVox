@@ -132,10 +132,10 @@ pub(super) fn topic_rows(ui: &mut egui::Ui, stream: &mut StreamConfig, state: &m
             }
         });
         let (text, color) = match &status {
-            Some((text, failed)) => (text.clone(), if *failed { RED } else { GREEN }),
-            None if busy => (tr!("Cargando categorías de TikTok…", "Loading TikTok categories…").to_owned(), TEXT_SECONDARY),
-            None if catalog.is_empty() => (tr!("Pulsa Actualizar para cargar las categorías de TikTok.", "Press Refresh to load TikTok's categories.").to_owned(), TEXT_SECONDARY),
-            None => (tr!("{} categorías, {} juegos", "{} categories, {} games", catalog.topics.len(), catalog.games.len()), TEXT_SECONDARY),
+            Some((text, failed)) => (text.clone(), if *failed { pal().red } else { pal().green }),
+            None if busy => (tr!("Cargando categorías de TikTok…", "Loading TikTok categories…").to_owned(), pal().text_secondary),
+            None if catalog.is_empty() => (tr!("Pulsa Actualizar para cargar las categorías de TikTok.", "Press Refresh to load TikTok's categories.").to_owned(), pal().text_secondary),
+            None => (tr!("{} categorías, {} juegos", "{} categories, {} games", catalog.topics.len(), catalog.games.len()), pal().text_secondary),
         };
         ui.add(egui::Label::new(RichText::new(text).small().color(color)).wrap());
     });
@@ -183,7 +183,7 @@ pub(super) fn topic_rows(ui: &mut egui::Ui, stream: &mut StreamConfig, state: &m
                 egui::Label::new(
                     RichText::new(tr!("Solo si la lista no tiene la que buscas: usa los IDs de TikTok.", "Only if the list lacks the one you want: use TikTok's own IDs."))
                         .small()
-                        .color(TEXT_SECONDARY),
+                        .color(pal().text_secondary),
                 )
                 .wrap(),
             );

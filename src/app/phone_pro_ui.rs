@@ -81,9 +81,9 @@ pub(super) struct ProUi {
 
 fn level_color(level: Level) -> Color32 {
     match level {
-        Level::Ok => GREEN,
-        Level::Warn => AMBER,
-        Level::Error => RED,
+        Level::Ok => pal().green,
+        Level::Warn => pal().amber,
+        Level::Error => pal().red,
     }
 }
 
@@ -96,9 +96,9 @@ fn transport_label(t: Transport) -> &'static str {
 
 fn status_label(s: DeviceStatus) -> (&'static str, Color32) {
     match s {
-        DeviceStatus::Ready => (tr!("Listo", "Ready"), GREEN),
-        DeviceStatus::Unauthorized => (tr!("Sin autorizar", "Unauthorized"), AMBER),
-        DeviceStatus::Offline => (tr!("Desconectado", "Offline"), RED),
+        DeviceStatus::Ready => (tr!("Listo", "Ready"), pal().green),
+        DeviceStatus::Unauthorized => (tr!("Sin autorizar", "Unauthorized"), pal().amber),
+        DeviceStatus::Offline => (tr!("Desconectado", "Offline"), pal().red),
     }
 }
 
@@ -114,13 +114,13 @@ fn wrapped(ui: &mut egui::Ui, text: impl Into<String>, color: Color32) {
 
 fn numbered(ui: &mut egui::Ui, lines: &[&str]) {
     for (n, line) in lines.iter().enumerate() {
-        wrapped(ui, format!("{}.  {line}", n + 1), TEXT_SECONDARY);
+        wrapped(ui, format!("{}.  {line}", n + 1), pal().text_secondary);
     }
 }
 
 fn path_label(ui: &mut egui::Ui, path: &Path) {
     let text = path.display().to_string();
-    ui.add(egui::Label::new(RichText::new(&text).small().monospace().color(TEXT_FAINT)).truncate()).on_hover_text(text);
+    ui.add(egui::Label::new(RichText::new(&text).small().monospace().color(pal().text_faint)).truncate()).on_hover_text(text);
 }
 
 fn pick_exe(name: &str) -> Option<PathBuf> {
@@ -420,11 +420,11 @@ impl App {
         // scrcpy itself: found, or downloaded in one click.
         ui.horizontal(|ui| match self.phone.pro.scrcpy.clone() {
             Some(tools) => {
-                ui.label(RichText::new(tr!("•  scrcpy encontrado", "•  scrcpy found")).color(GREEN));
+                ui.label(RichText::new(tr!("•  scrcpy encontrado", "•  scrcpy found")).color(pal().green));
                 path_label(ui, &tools.scrcpy);
             }
             None => {
-                ui.label(RichText::new(tr!("•  scrcpy no está instalado", "•  scrcpy is not installed")).color(AMBER));
+                ui.label(RichText::new(tr!("•  scrcpy no está instalado", "•  scrcpy is not installed")).color(pal().amber));
             }
         });
         ui.horizontal(|ui| {
@@ -449,10 +449,10 @@ impl App {
                     DownloadStage::Ready(_) | DownloadStage::Error(_) => String::new(),
                 };
                 ui.spinner();
-                ui.label(RichText::new(text).color(TEXT_SECONDARY));
+                ui.label(RichText::new(text).color(pal().text_secondary));
             }
         });
-        ui.label(RichText::new(tr!("Se descarga de GitHub (Genymobile/scrcpy, Apache 2.0) a %APPDATA%\\livox\\tools\\scrcpy.", "Downloaded from GitHub (Genymobile/scrcpy, Apache 2.0) into %APPDATA%\\livox\\tools\\scrcpy.")).small().color(TEXT_FAINT));
+        ui.label(RichText::new(tr!("Se descarga de GitHub (Genymobile/scrcpy, Apache 2.0) a %APPDATA%\\livox\\tools\\scrcpy.", "Downloaded from GitHub (Genymobile/scrcpy, Apache 2.0) into %APPDATA%\\livox\\tools\\scrcpy.")).small().color(pal().text_faint));
         self.message_line(ui);
         ui.add_space(4.0);
         egui::CollapsingHeader::new(tr!("Cómo activar la depuración USB (3 pasos)", "How to turn on USB debugging (3 steps)"))
@@ -495,7 +495,7 @@ impl App {
         });
         let device = self.android_device().cloned();
         if device.as_ref().is_some_and(|d| d.status == DeviceStatus::Unauthorized) {
-            wrapped(ui, tr!("Toca Permitir en la pantalla del teléfono (marca Permitir siempre desde este ordenador).", "Tap Allow on the phone's screen (tick Always allow from this computer)."), AMBER);
+            wrapped(ui, tr!("Toca Permitir en la pantalla del teléfono (marca Permitir siempre desde este ordenador).", "Tap Allow on the phone's screen (tick Always allow from this computer)."), pal().amber);
         }
 
         ui.add_space(6.0);
@@ -542,7 +542,7 @@ impl App {
                     "Opciones de desarrollador › Depuración inalámbrica › Vincular dispositivo con código. Escribe la IP:Puerto y el código que muestra el teléfono.",
                     "Developer options › Wireless debugging › Pair device with pairing code. Type the IP:Port and the code the phone shows."
                 ),
-                TEXT_SECONDARY,
+                pal().text_secondary,
             );
             ui.horizontal(|ui| {
                 ui.add(egui::TextEdit::singleline(&mut self.phone.pro.pair_address).hint_text("192.168.1.23:37155").font(egui::TextStyle::Monospace).desired_width(170.0).char_limit(21));
@@ -589,7 +589,7 @@ impl App {
                     self.stop_mirror();
                 }
                 let name = self.phone.pro.mirror.as_ref().map(|m| m.device.clone()).unwrap_or_default();
-                ui.label(RichText::new(tr!("•  Duplicando {}", "•  Mirroring {}", name)).color(GREEN));
+                ui.label(RichText::new(tr!("•  Duplicando {}", "•  Mirroring {}", name)).color(pal().green));
             } else {
                 let ready = device.as_ref().is_some_and(|d| d.status == DeviceStatus::Ready);
                 if ui.add_enabled_ui(ready, |ui| toned_button(ui, Tone::Primary, tr!("Iniciar duplicación", "Start Mirroring"), vec2(150.0, 26.0))).inner.clicked() {
@@ -597,7 +597,7 @@ impl App {
                 }
             }
         });
-        ui.label(RichText::new(tr!("No minimices la ventana de scrcpy: puede quedar detrás de otras ventanas.", "Don't minimize scrcpy's window: it can sit behind other windows.")).small().color(TEXT_SECONDARY));
+        ui.label(RichText::new(tr!("No minimices la ventana de scrcpy: puede quedar detrás de otras ventanas.", "Don't minimize scrcpy's window: it can sit behind other windows.")).small().color(pal().text_secondary));
     }
 
     pub(super) fn ios_tab(&mut self, ui: &mut egui::Ui) {
@@ -613,7 +613,7 @@ impl App {
                         "Duplicación de pantalla nativa del iPhone, sin ninguna app en él, con el receptor AirPlay gratuito UxPlay. Instala uxplay-windows y vuelve aquí.",
                         "The iPhone's own Screen Mirroring, no app on it, through the free UxPlay AirPlay receiver. Install uxplay-windows and come back here."
                     ),
-                    TEXT,
+                    pal().text,
                 );
                 ui.horizontal_wrapped(|ui| {
                     if toned_button(ui, Tone::Primary, tr!("Abrir la página de UxPlay para Windows", "Open UxPlay for Windows releases"), vec2(0.0, 24.0)).clicked() {
@@ -640,7 +640,7 @@ impl App {
             Some(exe) => {
                 let running = self.phone.pro.mirror.as_ref().is_some_and(|m| matches!(m.kind, MirrorKind::UxPlay { .. }));
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(tr!("•  UxPlay encontrado", "•  UxPlay found")).color(GREEN));
+                    ui.label(RichText::new(tr!("•  UxPlay encontrado", "•  UxPlay found")).color(pal().green));
                     path_label(ui, &exe);
                 });
                 ui.add_enabled_ui(!running, |ui| {
@@ -673,7 +673,7 @@ impl App {
                         Some(_) => tr!("uxplay-windows usa el archivo de argumentos del administrador: el nombre y la resolución se fijan allí.", "uxplay-windows uses the administrator's arguments file: the name and resolution are set there."),
                         None => tr!("LiVox guarda estos ajustes en el archivo arguments.txt de uxplay-windows.", "LiVox saves these settings into uxplay-windows' arguments.txt."),
                     };
-                    ui.label(RichText::new(text).small().color(TEXT_FAINT));
+                    ui.label(RichText::new(text).small().color(pal().text_faint));
                 }
                 ui.checkbox(&mut self.config.phone.uxplay.auto_capture, tr!("Capturar en la escena activa automáticamente", "Auto-capture into active Scene"));
                 ui.checkbox(&mut self.config.phone.uxplay.auto_audio, tr!("Capturar el audio del teléfono automáticamente", "Auto-capture phone audio"));
@@ -684,7 +684,7 @@ impl App {
                             self.stop_mirror();
                         }
                         let attached = self.phone.pro.mirror.as_ref().is_some_and(|m| m.attached.is_some());
-                        let (text, color) = if attached { (tr!("•  Duplicando", "•  Mirroring"), GREEN) } else { (tr!("•  Esperando al iPhone…", "•  Waiting for the iPhone…"), AMBER) };
+                        let (text, color) = if attached { (tr!("•  Duplicando", "•  Mirroring"), pal().green) } else { (tr!("•  Esperando al iPhone…", "•  Waiting for the iPhone…"), pal().amber) };
                         ui.label(RichText::new(text).color(color));
                     } else if toned_button(ui, Tone::Primary, tr!("Iniciar receptor AirPlay", "Start AirPlay Receiver"), vec2(170.0, 26.0)).clicked() {
                         self.start_uxplay();
@@ -692,14 +692,14 @@ impl App {
                 });
                 self.message_line(ui);
                 let name = phone::receiver_name(&self.config.phone.uxplay.name);
-                wrapped(ui, tr!("En el iPhone: Centro de control › Duplicar pantalla › «{}».", "On the iPhone: Control Center › Screen Mirroring › '{}'.", name), ACCENT_BRIGHT);
-                wrapped(ui, tr!("El iPhone y el ordenador en la misma Wi-Fi; permite UxPlay en el Firewall de Windows.", "The iPhone and the computer on the same Wi-Fi; allow UxPlay in Windows Firewall."), TEXT_SECONDARY);
+                wrapped(ui, tr!("En el iPhone: Centro de control › Duplicar pantalla › «{}».", "On the iPhone: Control Center › Screen Mirroring › '{}'.", name), pal().accent_bright);
+                wrapped(ui, tr!("El iPhone y el ordenador en la misma Wi-Fi; permite UxPlay en el Firewall de Windows.", "The iPhone and the computer on the same Wi-Fi; allow UxPlay in Windows Firewall."), pal().text_secondary);
             }
         }
 
         ui.add_space(8.0);
         group_title(ui, tr!("iPhone por cable (USB)", "iPhone over a cable (USB)"));
-        ui.label(RichText::new(tr!("Capturadora HDMI con adaptador USB-C / Lightning a HDMI", "HDMI capture card with a USB-C / Lightning to HDMI adapter")).color(TEXT));
+        ui.label(RichText::new(tr!("Capturadora HDMI con adaptador USB-C / Lightning a HDMI", "HDMI capture card with a USB-C / Lightning to HDMI adapter")).color(pal().text));
         if !self.phone.pro.cameras_listed {
             self.phone.pro.cameras_listed = true;
             self.cameras = camera::list_devices();
@@ -707,11 +707,11 @@ impl App {
         let mut chosen = None;
         egui::Frame::new().show(ui, |ui| {
             if self.cameras.is_empty() {
-                ui.label(RichText::new(tr!("No se ha encontrado ninguna cámara", "No camera found")).color(TEXT_SECONDARY));
+                ui.label(RichText::new(tr!("No se ha encontrado ninguna cámara", "No camera found")).color(pal().text_secondary));
             }
             for device in &self.cameras {
                 ui.horizontal(|ui| {
-                    ui.add(egui::Label::new(RichText::new(&device.name).color(TEXT_SECONDARY)).truncate());
+                    ui.add(egui::Label::new(RichText::new(&device.name).color(pal().text_secondary)).truncate());
                     if ui.small_button(tr!("Añadir a la escena", "Add to Scene")).clicked() {
                         chosen = Some(device.clone());
                     }
@@ -732,7 +732,7 @@ impl App {
                 "Apple reserva la duplicación por USB de QuickTime para macOS. En Windows, sin capturadora, usa el modo Fácil con el Punto de acceso personal por USB del iPhone.",
                 "Apple keeps QuickTime's USB mirroring to macOS. On Windows without a capture card, use Easy mode with the iPhone's Personal Hotspot over USB."
             ),
-            TEXT_SECONDARY,
+            pal().text_secondary,
         );
         if ui.button(tr!("Abrir el modo Fácil", "Open Easy mode")).clicked() {
             self.config.phone.tab = PhoneTab::Easy;
@@ -794,7 +794,7 @@ mod tests {
                         pro.message = Some((tr!("Ya hay {} aplicaciones en el mezclador: el sonido de {} no se añadió.", "The mixer already has {} applications: {}'s sound was not added.", 8, "scrcpy.exe"), Level::Warn));
                     }
                     let ctx = egui::Context::default();
-                    apply_theme(&ctx);
+                    apply_theme(&ctx, crate::config::Theme::ModernDark);
                     for _ in 0..4 {
                         let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1366.0, 768.0))), ..Default::default() };
                         let mut output = ctx.run_ui(input, |ui| app.phone_window(ui.ctx()));

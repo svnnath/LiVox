@@ -129,6 +129,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Downloading…", "正在下載…"),
     ("Update now", "立即更新"),
     ("Language", "語言"),
+    ("Theme", "主題"),
     ("Automatic (system language)", "自動（系統語言）"),
     ("System Tray", "系統匣"),
     ("Minimize to the system tray", "最小化至系統匣"),

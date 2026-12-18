@@ -141,6 +141,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Downloading…", "Wird heruntergeladen…"),
     ("Update now", "Jetzt aktualisieren"),
     ("Language", "Sprache"),
+    ("Theme", "Design"),
     ("Automatic (system language)", "Automatisch (Systemsprache)"),
     ("System Tray", "Infobereich"),
     ("Minimize to the system tray", "In den Infobereich minimieren"),

@@ -1,115 +1,300 @@
-//! "The Control Room", in matte charcoal: the palette, the egui visuals and the small painted
-//! parts every dock and dialog shares (see DESIGN.md). Soft warm-grey surfaces layered by luminance
-//! and split by 1 px hairlines; a Rustcord blue fill for the main action; a calm slate blue for
-//! selection, focus and what is on; red only for what is going out (LIVE, REC), clipping, mute
-//! and errors.
+//! The themes (Settings › General), the egui visuals and the small painted parts every dock and
+//! dialog shares. Surfaces layered by luminance and split by 1 px hairlines; the theme's primary
+//! color for the main action, selection, focus and what is on; red only for what is going out
+//! (LIVE, REC), clipping, mute and errors, amber for waiting, green for healthy, in every theme.
 
+use std::sync::LazyLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use crate::config::Theme;
 use eframe::egui::{self, Align, Button, Color32, CornerRadius, FontId, Layout, Margin, Rect, RichText, Sense, Stroke, Vec2, pos2, vec2};
 
-// ------------------------------------------------------------------ surfaces, darkest first
+/// The colors of one theme (Settings › General). Each role keeps the meaning the old constants
+/// had; `pal()` is the one in use.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Palette {
+    pub dark: bool,
+    // ------------------------------------------------------------ surfaces, darkest first (dark)
+    /// Behind the preview's canvas and between the docks.
+    pub void: Color32,
+    /// Menu bar, status bar, text fields, boxes inside a window.
+    pub base: Color32,
+    /// The docks' and dialogs' body.
+    pub surface: Color32,
+    /// Dock headers, buttons, the preview's info strip.
+    pub raised: Color32,
+    /// Hover, and raised controls.
+    pub overlay: Color32,
+    /// Behind the selected row (Scenes, Sources, the Settings page).
+    pub selected: Color32,
+    /// Every 1 px line.
+    pub hairline: Color32,
+    /// Lines under the pointer, the meter's reference marks, the Settings sidebar's edge.
+    pub hairline_strong: Color32,
+    // ------------------------------------------------------------ text
+    pub text: Color32,
+    pub text_secondary: Color32,
+    /// Scales, disabled controls; never for text that must be read.
+    pub text_faint: Color32,
+    // ------------------------------------------------------------ the main action
+    /// Start Streaming, OK.
+    pub primary_fill: Color32,
+    pub primary_hover: Color32,
+    pub primary_pressed: Color32,
+    /// Text on the primary fill: white, or the theme's dark ink where white would not reach 4.5:1.
+    pub on_fill: Color32,
+    // ------------------------------------------------------------ selection, focus, what is on
+    /// The selected row's bar, the sliders, the selected layer, focus.
+    pub accent: Color32,
+    /// Small accent text and badges (FX, MON, the encoder), links.
+    pub accent_bright: Color32,
+    /// Selected text and the selected entry of a list in a drop-down.
+    pub accent_wash: Color32,
+    // ------------------------------------------------------------ meaning, the same in every theme
+    /// LIVE and REC fills, the preview's edge while going out (white text on them).
+    pub tally_red: Color32,
+    pub tally_red_hover: Color32,
+    pub tally_red_pressed: Color32,
+    /// Red text and dots on the surfaces; the meter's clipping zone.
+    pub red: Color32,
+    /// Behind the mute button while muted, error notes, the meter's dimmed clipping zone.
+    pub red_wash: Color32,
+    pub amber: Color32,
+    pub amber_wash: Color32,
+    /// The meter's safe zone and a healthy connection.
+    pub green: Color32,
+    pub green_dim: Color32,
+}
 
-/// Behind the preview's canvas and between the docks.
-pub(super) const VOID: Color32 = Color32::from_rgb(0x1E, 0x1F, 0x22);
-/// Menu bar, status bar, text fields, boxes inside a window.
-pub(super) const BASE: Color32 = Color32::from_rgb(0x26, 0x27, 0x2C);
-/// The docks' and dialogs' body.
-pub(super) const SURFACE: Color32 = Color32::from_rgb(0x2C, 0x2D, 0x31);
-/// Dock headers, buttons, the preview's info strip.
-pub(super) const RAISED: Color32 = Color32::from_rgb(0x33, 0x34, 0x3A);
-/// Hover, and raised controls.
-pub(super) const OVERLAY: Color32 = Color32::from_rgb(0x3B, 0x3D, 0x45);
-/// Behind the selected row (Scenes, Sources, the Settings page): a neutral slate.
-pub(super) const SELECTED: Color32 = Color32::from_rgb(0x3B, 0x3E, 0x48);
-/// Every 1 px line.
-pub(super) const HAIRLINE: Color32 = Color32::from_rgb(0x43, 0x45, 0x4E);
-/// Lines under the pointer, the meter's reference marks, the Settings sidebar's edge.
-pub(super) const HAIRLINE_STRONG: Color32 = Color32::from_rgb(0x55, 0x58, 0x63);
+const fn rgb(hex: u32) -> Color32 {
+    Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
+}
 
-// ------------------------------------------------------------------ text
+/// `a` moved toward `b` by `t` (0 to 1).
+fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
+    let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
+}
 
-pub(super) const TEXT: Color32 = Color32::from_rgb(0xF2, 0xF3, 0xF5);
-pub(super) const TEXT_SECONDARY: Color32 = Color32::from_rgb(0xB5, 0xBA, 0xC1);
-/// Scales, disabled controls; never for text that must be read.
-pub(super) const TEXT_FAINT: Color32 = Color32::from_rgb(0x80, 0x84, 0x8E);
+/// WCAG 2 contrast ratio of two opaque colors.
+pub(super) fn contrast(a: Color32, b: Color32) -> f32 {
+    let lum = |c: Color32| {
+        let lin = |v: u8| {
+            let v = v as f32 / 255.0;
+            if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
+    };
+    let (x, y) = (lum(a), lum(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
 
-// ------------------------------------------------------------------ the main action
+/// The owner's tokens for one theme; the rest of a `Palette` is worked out from them.
+struct Tokens {
+    dark: bool,
+    background: u32,
+    surface: u32,
+    surface_secondary: u32,
+    surface_hover: u32,
+    border: u32,
+    border_active: u32,
+    primary: u32,
+    primary_hover: u32,
+    /// Accent text and links: a lighter tint on dark themes, a deeper one on light.
+    accent_text: u32,
+    /// The selected row and selected text; `None` blends the primary into the surface.
+    wash: Option<u32>,
+    text: u32,
+    text_secondary: u32,
+    text_muted: u32,
+}
 
-/// Start Streaming, OK: Rustcord's blue (#337ACA), a shade deeper so white text on it stays
-/// above 4.5:1 (4.7:1); kin to the slate blue of the sliders and the selected rows.
-pub(super) const PRIMARY_FILL: Color32 = Color32::from_rgb(0x31, 0x75, 0xC5);
-pub(super) const PRIMARY_HOVER: Color32 = Color32::from_rgb(0x42, 0x89, 0xDB);
-pub(super) const PRIMARY_PRESSED: Color32 = Color32::from_rgb(0x27, 0x62, 0xA8);
-/// Text on the primary and red fills.
-pub(super) const ON_FILL: Color32 = Color32::WHITE;
+const MODERN_DARK: Tokens = Tokens {
+    dark: true,
+    background: 0x101010,
+    surface: 0x202020,
+    surface_secondary: 0x303030,
+    surface_hover: 0x383838,
+    border: 0x383838,
+    border_active: 0x505050,
+    primary: 0x2861FF,
+    primary_hover: 0x3865E4,
+    accent_text: 0x7895FF,
+    wash: None,
+    text: 0xF0F0F0,
+    text_secondary: 0xC0C0C0,
+    text_muted: 0x909090,
+};
 
-// ------------------------------------------------------------------ selection, focus, what is on
+const MODERN_LIGHT: Tokens = Tokens {
+    dark: false,
+    background: 0xF2F3F7,
+    surface: 0xFFFFFF,
+    surface_secondary: 0xF9FAFC,
+    surface_hover: 0xF0F2F7,
+    border: 0xDDE1EA,
+    border_active: 0xC5CCDA,
+    primary: 0x2861FF,
+    primary_hover: 0x3865E4,
+    accent_text: 0x3865E4,
+    wash: Some(0xDCE6FF),
+    text: 0x171923,
+    text_secondary: 0x555B6B,
+    text_muted: 0x858B99,
+};
 
-/// Soft slate blue: the selected row's bar, the sliders, the selected layer, focus.
-pub(super) const ACCENT: Color32 = Color32::from_rgb(0x47, 0x82, 0xD6);
-/// Small accent text and badges (FX, MON, the encoder), links.
-pub(super) const ACCENT_BRIGHT: Color32 = Color32::from_rgb(0x63, 0x9A, 0xF0);
-/// Selected text and the selected entry of a list in a drop-down.
-pub(super) const ACCENT_WASH: Color32 = Color32::from_rgb(0x2E, 0x3A, 0x4D);
+const VICE_CITY: Tokens = Tokens {
+    dark: true,
+    background: 0x181828,
+    surface: 0x181838,
+    surface_secondary: 0x282838,
+    surface_hover: 0x383848,
+    border: 0x383848,
+    border_active: 0x585868,
+    primary: 0xF888E8,
+    primary_hover: 0xF878E8,
+    accent_text: 0xFFB0F0,
+    wash: None,
+    text: 0xF8F8F8,
+    text_secondary: 0xC8C8D0,
+    text_muted: 0x888898,
+};
 
-// ------------------------------------------------------------------ meaning
+const VICE_CITY_LIGHT: Tokens = Tokens {
+    dark: false,
+    background: 0xF5F5FA,
+    surface: 0xFFFFFF,
+    surface_secondary: 0xF9F8FD,
+    surface_hover: 0xEEEEF5,
+    border: 0xE4E4EF,
+    border_active: 0xCFC9E5,
+    primary: 0xF878E8,
+    primary_hover: 0xEA62D8,
+    // The pinks are too light for text on white; the theme's deeper violet reads.
+    accent_text: 0x8850D9,
+    wash: None,
+    text: 0x19192B,
+    text_secondary: 0x626276,
+    text_muted: 0x9999AA,
+};
 
-/// LIVE and REC fills, the preview's edge while going out.
-pub(super) const TALLY_RED: Color32 = Color32::from_rgb(0xC9, 0x3B, 0x46);
-pub(super) const TALLY_RED_HOVER: Color32 = Color32::from_rgb(0xDA, 0x4A, 0x55);
-pub(super) const TALLY_RED_PRESSED: Color32 = Color32::from_rgb(0xA8, 0x2E, 0x38);
-/// Red text and dots on the surfaces; the meter's clipping zone.
-pub(super) const RED: Color32 = Color32::from_rgb(0xED, 0x5E, 0x68);
-/// Behind the mute button while muted, error notes, the meter's dimmed clipping zone.
-pub(super) const RED_WASH: Color32 = Color32::from_rgb(0x47, 0x26, 0x2B);
-pub(super) const AMBER: Color32 = Color32::from_rgb(0xE5, 0xB0, 0x21);
-pub(super) const AMBER_WASH: Color32 = Color32::from_rgb(0x46, 0x3A, 0x1D);
-/// The meter's safe zone and a healthy connection.
-pub(super) const GREEN: Color32 = Color32::from_rgb(0x43, 0xB5, 0x81);
-pub(super) const GREEN_DIM: Color32 = Color32::from_rgb(0x24, 0x3D, 0x31);
+fn palette_of(t: &Tokens) -> Palette {
+    let surface = rgb(t.surface);
+    let primary = rgb(t.primary);
+    let dark_ink = if t.dark { rgb(t.background) } else { rgb(t.text) };
+    let on_fill = if contrast(Color32::WHITE, primary) >= 4.5 { Color32::WHITE } else { dark_ink };
+    // Status colors: today's on dark surfaces, deeper shades that read on white.
+    let (red, amber, green) = if t.dark { (rgb(0xF2707A), rgb(0xE5B021), rgb(0x43B581)) } else { (rgb(0xC62F3B), rgb(0x946200), rgb(0x1A7F52)) };
+    let wash = |c: Color32, dark: f32, light: f32| mix(surface, c, if t.dark { dark } else { light });
+    Palette {
+        dark: t.dark,
+        void: rgb(t.background),
+        base: rgb(t.background),
+        surface,
+        raised: rgb(t.surface_secondary),
+        overlay: rgb(t.surface_hover),
+        selected: t.wash.map_or_else(|| wash(primary, 0.18, 0.14), rgb),
+        hairline: rgb(t.border),
+        hairline_strong: rgb(t.border_active),
+        text: rgb(t.text),
+        text_secondary: rgb(t.text_secondary),
+        text_faint: rgb(t.text_muted),
+        primary_fill: primary,
+        primary_hover: rgb(t.primary_hover),
+        primary_pressed: mix(primary, Color32::BLACK, 0.18),
+        on_fill,
+        accent: primary,
+        accent_bright: rgb(t.accent_text),
+        accent_wash: t.wash.map_or_else(|| wash(primary, 0.30, 0.22), rgb),
+        tally_red: rgb(0xC93B46),
+        tally_red_hover: rgb(0xDA4A55),
+        tally_red_pressed: rgb(0xA82E38),
+        red,
+        red_wash: wash(red, 0.22, 0.12),
+        amber,
+        amber_wash: wash(amber, 0.20, 0.14),
+        green,
+        green_dim: wash(green, 0.25, 0.16),
+    }
+}
+
+/// The palette of `theme`.
+pub(super) fn palette(theme: Theme) -> Palette {
+    palette_of(match theme {
+        Theme::ModernDark => &MODERN_DARK,
+        Theme::ModernLight => &MODERN_LIGHT,
+        Theme::ViceCity => &VICE_CITY,
+        Theme::ViceCityLight => &VICE_CITY_LIGHT,
+    })
+}
+
+static PALETTES: LazyLock<[Palette; 4]> = LazyLock::new(|| Theme::ALL.map(palette));
+static CURRENT: AtomicUsize = AtomicUsize::new(0);
+
+/// The palette in use: the theme last given to `apply_theme`.
+pub(super) fn pal() -> &'static Palette {
+    &PALETTES[CURRENT.load(Ordering::Relaxed)]
+}
 
 /// Shadows of windows and menus: soft, so they do not blacken the charcoal around them.
-const WINDOW_SHADOW: egui::Shadow = egui::Shadow { offset: [0, 4], blur: 14, spread: 0, color: Color32::from_black_alpha(80) };
-const POPUP_SHADOW: egui::Shadow = egui::Shadow { offset: [0, 2], blur: 8, spread: 0, color: Color32::from_black_alpha(70) };
+fn window_shadow(p: &Palette) -> egui::Shadow {
+    egui::Shadow { offset: [0, 4], blur: 14, spread: 0, color: Color32::from_black_alpha(if p.dark { 80 } else { 28 }) }
+}
+fn popup_shadow(p: &Palette) -> egui::Shadow {
+    egui::Shadow { offset: [0, 2], blur: 8, spread: 0, color: Color32::from_black_alpha(if p.dark { 70 } else { 24 }) }
+}
 
 /// Width of the bar that marks the selected row.
 const INDICATOR: f32 = 3.0;
 
-pub(super) fn apply_theme(ctx: &egui::Context) {
-    let mut v = egui::Visuals::dark();
-    v.panel_fill = SURFACE;
-    v.window_fill = SURFACE;
-    v.window_stroke = Stroke::new(1.0, HAIRLINE);
+/// egui's colors for `p`.
+fn visuals(p: &Palette) -> egui::Visuals {
+    let mut v = if p.dark { egui::Visuals::dark() } else { egui::Visuals::light() };
+    v.panel_fill = p.surface;
+    v.window_fill = p.surface;
+    v.window_stroke = Stroke::new(1.0, p.hairline);
     v.window_corner_radius = CornerRadius::same(6);
     v.menu_corner_radius = CornerRadius::same(4);
-    v.window_shadow = WINDOW_SHADOW;
-    v.popup_shadow = POPUP_SHADOW;
-    v.extreme_bg_color = BASE;
-    v.text_edit_bg_color = Some(BASE);
-    v.faint_bg_color = RAISED;
-    v.selection.bg_fill = ACCENT_WASH;
-    v.selection.stroke = Stroke::new(1.0, TEXT);
-    v.text_cursor.stroke = Stroke::new(2.0, ACCENT);
-    v.hyperlink_color = ACCENT_BRIGHT;
-    v.warn_fg_color = AMBER;
-    v.error_fg_color = RED;
-    v.widgets.noninteractive.bg_fill = SURFACE;
-    v.widgets.noninteractive.weak_bg_fill = SURFACE;
-    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, HAIRLINE);
-    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXT);
+    v.window_shadow = window_shadow(p);
+    v.popup_shadow = popup_shadow(p);
+    v.extreme_bg_color = p.base;
+    v.text_edit_bg_color = Some(p.base);
+    v.faint_bg_color = p.raised;
+    v.selection.bg_fill = p.accent_wash;
+    v.selection.stroke = Stroke::new(1.0, p.text);
+    v.text_cursor.stroke = Stroke::new(2.0, p.accent);
+    v.hyperlink_color = p.accent_bright;
+    v.warn_fg_color = p.amber;
+    v.error_fg_color = p.red;
+    v.widgets.noninteractive.bg_fill = p.surface;
+    v.widgets.noninteractive.weak_bg_fill = p.surface;
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, p.hairline);
+    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, p.text);
     for (w, fill, stroke) in [
-        (&mut v.widgets.inactive, RAISED, HAIRLINE),
-        (&mut v.widgets.hovered, OVERLAY, HAIRLINE_STRONG),
-        (&mut v.widgets.active, BASE, ACCENT),
-        (&mut v.widgets.open, OVERLAY, ACCENT),
+        (&mut v.widgets.inactive, p.raised, p.hairline),
+        (&mut v.widgets.hovered, p.overlay, p.hairline_strong),
+        (&mut v.widgets.active, p.base, p.accent),
+        (&mut v.widgets.open, p.overlay, p.accent),
     ] {
         w.bg_fill = fill;
         w.weak_bg_fill = fill;
         w.bg_stroke = Stroke::new(1.0, stroke);
         w.corner_radius = CornerRadius::same(4);
-        w.fg_stroke = Stroke::new(1.0, TEXT);
+        w.fg_stroke = Stroke::new(1.0, p.text);
         w.expansion = 0.0;
     }
-    ctx.set_visuals(v);
+    v
+}
+
+/// Makes `theme` the palette in use and gives egui its colors.
+pub(super) fn apply_theme(ctx: &egui::Context, theme: Theme) {
+    let index = Theme::ALL.iter().position(|&t| t == theme).unwrap_or_default();
+    CURRENT.store(index, Ordering::Relaxed);
+    let p = pal();
+    let v = visuals(p);
+    let preference = if p.dark { egui::Theme::Dark } else { egui::Theme::Light };
+    ctx.set_theme(preference);
+    ctx.set_visuals_of(preference, v);
     ctx.global_style_mut(|style| {
         style.spacing.item_spacing = vec2(6.0, 4.0);
         style.spacing.button_padding = vec2(10.0, 4.0);
@@ -120,23 +305,22 @@ pub(super) fn apply_theme(ctx: &egui::Context) {
         style.text_styles.insert(egui::TextStyle::Monospace, FontId::monospace(11.5));
         style.text_styles.insert(egui::TextStyle::Heading, FontId::proportional(16.0));
     });
-    ctx.set_theme(egui::ThemePreference::Dark);
 }
 
 /// The frame of every modal (Settings, profiles, questions, the update).
 pub(super) fn dialog_frame(margin: i8) -> egui::Frame {
     egui::Frame::new()
-        .fill(SURFACE)
-        .stroke(Stroke::new(1.0, HAIRLINE))
+        .fill(pal().surface)
+        .stroke(Stroke::new(1.0, pal().hairline))
         .corner_radius(6)
         .inner_margin(margin)
-        .shadow(WINDOW_SHADOW)
+        .shadow(window_shadow(pal()))
 }
 
 /// A box inside a window or dialog (a stream target, a font preview): no fill of its own over
 /// the surface, only its hairline, so that no card sits in a card.
 pub(super) fn inset_frame() -> egui::Frame {
-    egui::Frame::new().fill(BASE).stroke(Stroke::new(1.0, HAIRLINE)).corner_radius(4).inner_margin(6)
+    egui::Frame::new().fill(pal().base).stroke(Stroke::new(1.0, pal().hairline)).corner_radius(4).inner_margin(6)
 }
 
 /// What a button says about itself.
@@ -156,14 +340,14 @@ pub(super) fn toned<R>(ui: &mut egui::Ui, tone: Tone, add: impl FnOnce(&mut egui
     ui.scope(|ui| {
         let w = &mut ui.visuals_mut().widgets;
         let (fills, text) = match tone {
-            Tone::Primary => ([PRIMARY_FILL, PRIMARY_HOVER, PRIMARY_PRESSED], ON_FILL),
-            Tone::Live => ([TALLY_RED, TALLY_RED_HOVER, TALLY_RED_PRESSED], ON_FILL),
-            Tone::Quiet => ([Color32::TRANSPARENT, RAISED, BASE], TEXT_SECONDARY),
+            Tone::Primary => ([pal().primary_fill, pal().primary_hover, pal().primary_pressed], pal().on_fill),
+            Tone::Live => ([pal().tally_red, pal().tally_red_hover, pal().tally_red_pressed], pal().on_fill),
+            Tone::Quiet => ([Color32::TRANSPARENT, pal().raised, pal().base], pal().text_secondary),
         };
         for (w, fill) in [(&mut w.inactive, fills[0]), (&mut w.hovered, fills[1]), (&mut w.active, fills[2])] {
             w.bg_fill = fill;
             w.weak_bg_fill = fill;
-            w.fg_stroke = Stroke::new(1.0, if tone == Tone::Quiet && fill != fills[0] { TEXT } else { text });
+            w.fg_stroke = Stroke::new(1.0, if tone == Tone::Quiet && fill != fills[0] { pal().text } else { text });
             if tone != Tone::Quiet {
                 w.bg_stroke = Stroke::NONE;
             }
@@ -184,15 +368,15 @@ pub(super) fn toned_button(ui: &mut egui::Ui, tone: Tone, text: &str, min: Vec2)
 /// A dock: hairline box, a tight header with its title, the content below.
 pub(super) fn dock(ui: &mut egui::Ui, title: &str, size: Vec2, content: impl FnOnce(&mut egui::Ui)) {
     ui.allocate_ui_with_layout(size, Layout::top_down(Align::Min), |ui| {
-        let response = egui::Frame::new().fill(SURFACE).corner_radius(4).show(ui, |ui| {
+        let response = egui::Frame::new().fill(pal().surface).corner_radius(4).show(ui, |ui| {
             ui.set_min_size(size);
             ui.set_max_width(size.x);
-            let header = egui::Frame::new().fill(RAISED).corner_radius(CornerRadius { nw: 4, ne: 4, sw: 0, se: 0 }).inner_margin(Margin::symmetric(8, 4)).show(ui, |ui| {
+            let header = egui::Frame::new().fill(pal().raised).corner_radius(CornerRadius { nw: 4, ne: 4, sw: 0, se: 0 }).inner_margin(Margin::symmetric(8, 4)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(RichText::new(title).strong().color(TEXT_SECONDARY));
+                ui.label(RichText::new(title).strong().color(pal().text_secondary));
             });
             let line = header.response.rect;
-            ui.painter().hline(line.x_range(), line.bottom() - 0.5, Stroke::new(1.0, HAIRLINE));
+            ui.painter().hline(line.x_range(), line.bottom() - 0.5, Stroke::new(1.0, pal().hairline));
             egui::Frame::new().inner_margin(Margin::same(6)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.set_height(ui.available_height());
@@ -200,7 +384,7 @@ pub(super) fn dock(ui: &mut egui::Ui, title: &str, size: Vec2, content: impl FnO
             });
         });
         // Drawn over the box rather than as its stroke, which would make it wider than `size`.
-        ui.painter().rect_stroke(response.response.rect, 4, Stroke::new(1.0, HAIRLINE), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(response.response.rect, 4, Stroke::new(1.0, pal().hairline), egui::StrokeKind::Inside);
     });
 }
 
@@ -208,10 +392,10 @@ pub(super) fn dock(ui: &mut egui::Ui, title: &str, size: Vec2, content: impl FnO
 pub(super) fn paint_row(ui: &egui::Ui, rect: Rect, selected: bool, hovered: bool) {
     let painter = ui.painter();
     if selected {
-        painter.rect_filled(rect, 2, SELECTED);
-        painter.rect_filled(Rect::from_min_size(rect.min, vec2(INDICATOR, rect.height())), CornerRadius { nw: 2, sw: 2, ne: 0, se: 0 }, ACCENT);
+        painter.rect_filled(rect, 2, pal().selected);
+        painter.rect_filled(Rect::from_min_size(rect.min, vec2(INDICATOR, rect.height())), CornerRadius { nw: 2, sw: 2, ne: 0, se: 0 }, pal().accent);
     } else if hovered {
-        painter.rect_filled(rect, 2, RAISED);
+        painter.rect_filled(rect, 2, pal().raised);
     }
 }
 
@@ -229,9 +413,9 @@ pub(super) fn select_row(ui: &mut egui::Ui, text: &str, selected: bool, height: 
 
 /// A title above a group of settings, with a hairline under it.
 pub(super) fn group_title(ui: &mut egui::Ui, title: &str) {
-    let response = ui.label(RichText::new(title).strong().color(TEXT));
+    let response = ui.label(RichText::new(title).strong().color(pal().text));
     let y = response.rect.bottom() + 3.0;
-    ui.painter().hline(response.rect.left()..=ui.max_rect().right(), y, Stroke::new(1.0, HAIRLINE));
+    ui.painter().hline(response.rect.left()..=ui.max_rect().right(), y, Stroke::new(1.0, pal().hairline));
     ui.add_space(8.0);
 }
 
@@ -251,9 +435,9 @@ pub(super) enum Tally {
 pub(super) fn paint_tally(painter: &egui::Painter, right: f32, y: f32, tally: Tally, text: &str) -> Rect {
     let font = FontId::monospace(11.5);
     let (fill, ink) = match tally {
-        Tally::Standby => (RAISED, TEXT_SECONDARY),
-        Tally::Live | Tally::Rec => (TALLY_RED, ON_FILL),
-        Tally::Paused | Tally::Waiting => (AMBER_WASH, AMBER),
+        Tally::Standby => (pal().raised, pal().text_secondary),
+        Tally::Live | Tally::Rec => (pal().tally_red, pal().on_fill),
+        Tally::Paused | Tally::Waiting => (pal().amber_wash, pal().amber),
     };
     let galley = painter.layout_no_wrap(text.to_owned(), font, ink);
     let mark = 10.0;
@@ -261,7 +445,7 @@ pub(super) fn paint_tally(painter: &egui::Painter, right: f32, y: f32, tally: Ta
     let rect = Rect::from_min_size(pos2(right - size.x, y - size.y / 2.0), size);
     painter.rect_filled(rect, 9, fill);
     if tally == Tally::Standby {
-        painter.rect_stroke(rect, 9, Stroke::new(1.0, HAIRLINE), egui::StrokeKind::Inside);
+        painter.rect_stroke(rect, 9, Stroke::new(1.0, pal().hairline), egui::StrokeKind::Inside);
     }
     let c = pos2(rect.left() + 8.0 + mark / 2.0, rect.center().y);
     match tally {
@@ -334,7 +518,7 @@ const TOOL_SIZE: Vec2 = vec2(24.0, 22.0);
 pub(super) fn tool_button(ui: &mut egui::Ui, tool: Tool, enabled: bool) -> egui::Response {
     let response = ui.add_enabled(enabled, Button::new("").min_size(TOOL_SIZE));
     let hole = ui.visuals().widgets.style(&response).bg_fill;
-    paint_tool(ui.painter(), tool, response.rect.center(), if enabled { TEXT } else { TEXT_FAINT }, hole);
+    paint_tool(ui.painter(), tool, response.rect.center(), if enabled { pal().text } else { pal().text_faint }, hole);
     response
 }
 
@@ -343,6 +527,56 @@ pub(super) fn tool_menu<R>(ui: &mut egui::Ui, tool: Tool, content: impl FnOnce(&
     let (response, inner) = egui::containers::menu::MenuButton::from_button(Button::new("").min_size(TOOL_SIZE)).ui(ui, content);
     let enabled = ui.is_enabled();
     let hole = ui.visuals().widgets.style(&response).bg_fill;
-    paint_tool(ui.painter(), tool, response.rect.center(), if enabled { TEXT } else { TEXT_FAINT }, hole);
+    paint_tool(ui.painter(), tool, response.rect.center(), if enabled { pal().text } else { pal().text_faint }, hole);
     egui::InnerResponse::new(inner.map(|i| i.inner), response)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_theme_keeps_text_buttons_and_status_colors_readable() {
+        let mut low = Vec::new();
+        for theme in Theme::ALL {
+            let p = palette(theme);
+            let name = theme.name();
+            assert!(contrast(p.on_fill, p.primary_fill) >= 4.5, "{name}: text on the main button");
+            assert!(contrast(Color32::WHITE, p.tally_red) >= 4.5, "{name}: LIVE / REC");
+            for (role, color) in [("text", p.text), ("secondary text", p.text_secondary), ("accent text", p.accent_bright), ("red", p.red), ("amber", p.amber), ("green", p.green)] {
+                for (under, back) in [("surface", p.surface), ("base", p.base), ("raised", p.raised)] {
+                    let ratio = contrast(color, back);
+                    if ratio < 4.5 {
+                        low.push(format!("{name}: {role} on {under} is {ratio:.2}:1"));
+                    }
+                }
+            }
+            assert!(contrast(p.text, p.selected) >= 4.5, "{name}: the selected row's text");
+            assert!(contrast(p.text, p.accent_wash) >= 4.5, "{name}: selected text");
+        }
+        assert!(low.is_empty(), "{low:#?}");
+    }
+
+    #[test]
+    fn the_themes_use_the_owners_colors() {
+        let vice = palette(Theme::ViceCity);
+        assert_eq!((vice.void, vice.surface, vice.primary_fill, vice.text), (rgb(0x181828), rgb(0x181838), rgb(0xF888E8), rgb(0xF8F8F8)));
+        assert_eq!(vice.on_fill, rgb(0x181828), "white on the pink is about 2:1");
+        let modern = palette(Theme::ModernDark);
+        assert_eq!((modern.void, modern.surface, modern.primary_fill, modern.on_fill), (rgb(0x101010), rgb(0x202020), rgb(0x2861FF), Color32::WHITE));
+        let light = palette(Theme::ModernLight);
+        assert!(!light.dark && light.selected == rgb(0xDCE6FF) && light.hairline == rgb(0xDDE1EA));
+        assert!(!palette(Theme::ViceCityLight).dark);
+    }
+
+    #[test]
+    fn light_themes_get_egui_s_light_visuals() {
+        // Through `visuals`, not `apply_theme`: other tests read the palette in use meanwhile.
+        let light = visuals(&palette(Theme::ModernLight));
+        assert!(!light.dark_mode);
+        assert_eq!((light.panel_fill, light.extreme_bg_color), (rgb(0xFFFFFF), rgb(0xF2F3F7)));
+        let dark = visuals(&palette(Theme::ViceCity));
+        assert!(dark.dark_mode);
+        assert_eq!(dark.panel_fill, rgb(0x181838));
+    }
 }

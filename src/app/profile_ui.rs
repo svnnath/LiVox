@@ -218,7 +218,7 @@ impl App {
                 }
                 if let Some(error) = &dialog.error {
                     ui.add_space(4.0);
-                    ui.add(egui::Label::new(RichText::new(error).color(RED)).wrap());
+                    ui.add(egui::Label::new(RichText::new(error).color(pal().red)).wrap());
                 }
                 ui.add_space(10.0);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

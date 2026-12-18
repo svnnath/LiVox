@@ -6,6 +6,12 @@ All notable changes to LiVox are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Themes.** Settings › General has a Theme choice: Modern Dark (the new default), Modern Light,
+  Vice City and Vice City Light. It applies when OK is pressed, without a restart, and stays the
+  same when you switch profiles. The old charcoal look is replaced by Modern Dark.
+
 ## [1.2.0] - 2026-12-18
 
 **RustKam is now LiVox.** The project moves to its own repository,

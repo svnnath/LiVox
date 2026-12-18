@@ -305,22 +305,22 @@ impl App {
                     let count = ui_state.catalog.as_ref().map_or(0, |c| c.fonts.len());
                     if ui_state.catalog_job.is_some() {
                         ui.spinner();
-                        ui.label(RichText::new(tr!("Cargando el catálogo de fuentes…", "Loading the font catalog…")).small().color(TEXT_SECONDARY));
+                        ui.label(RichText::new(tr!("Cargando el catálogo de fuentes…", "Loading the font catalog…")).small().color(pal().text_secondary));
                     } else if let Some(e) = &ui_state.catalog_error {
-                        ui.add(egui::Label::new(RichText::new(tr!("No se pudo cargar el catálogo de fuentes (¿sin conexión?): {}", "The font catalog could not be loaded (offline?): {}", e)).small().color(RED)).wrap());
+                        ui.add(egui::Label::new(RichText::new(tr!("No se pudo cargar el catálogo de fuentes (¿sin conexión?): {}", "The font catalog could not be loaded (offline?): {}", e)).small().color(pal().red)).wrap());
                     } else {
-                        ui.label(RichText::new(tr!("{} fuentes disponibles", "{} fonts available", count)).small().color(TEXT_SECONDARY));
+                        ui.label(RichText::new(tr!("{} fuentes disponibles", "{} fonts available", count)).small().color(pal().text_secondary));
                     }
                 });
                 if let Some((text, error)) = &ui_state.status {
-                    ui.add(egui::Label::new(RichText::new(text).small().color(if *error { RED } else { GREEN })).wrap());
+                    ui.add(egui::Label::new(RichText::new(text).small().color(if *error { pal().red } else { pal().green })).wrap());
                 }
                 ui.separator();
                 // The preview, drawn by GDI as the layer will be.
                 inset_frame().show(ui, |ui| {
                     ui.set_min_height(64.0);
                     ui.set_width(ui.available_width());
-                    ui.label(RichText::new(&preview_family).small().color(TEXT_SECONDARY));
+                    ui.label(RichText::new(&preview_family).small().color(pal().text_secondary));
                     match &preview {
                         Some(texture) => {
                             let size = texture.resolution_vec2();
@@ -328,13 +328,13 @@ impl App {
                             ui.image((texture.id(), size * scale));
                         }
                         None => {
-                            ui.label(RichText::new(tr!("Sin vista previa", "No preview")).color(TEXT_SECONDARY));
+                            ui.label(RichText::new(tr!("Sin vista previa", "No preview")).color(pal().text_secondary));
                         }
                     }
                 });
                 ui.separator();
                 if rows.is_empty() {
-                    ui.label(RichText::new(tr!("Ninguna fuente coincide.", "No fonts match.")).color(TEXT_SECONDARY));
+                    ui.label(RichText::new(tr!("Ninguna fuente coincide.", "No fonts match.")).color(pal().text_secondary));
                     return;
                 }
                 let row_height = ui.spacing().interact_size.y + 4.0;
@@ -459,7 +459,7 @@ fn font_row(ui: &mut egui::Ui, state: &mut FontUi, system: &[String], row: Row, 
         {
             state.preview_family = Some(f.clone());
         }
-        ui.label(RichText::new(kind).small().color(TEXT_SECONDARY));
+        ui.label(RichText::new(kind).small().color(pal().text_secondary));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if let Some(f) = &family {
                 if removable && ui.small_button("×").on_hover_text(tr!("Eliminar esta fuente", "Delete this font")).clicked() {
@@ -479,7 +479,7 @@ fn font_row(ui: &mut egui::Ui, state: &mut FontUi, system: &[String], row: Row, 
                         *action = Some(Action::Download(font.clone()));
                     }
                     if let Some(e) = state.errors.get(&font.id) {
-                        ui.label(RichText::new("!").color(RED).strong()).on_hover_text(e);
+                        ui.label(RichText::new("!").color(pal().red).strong()).on_hover_text(e);
                     }
                 }
             }

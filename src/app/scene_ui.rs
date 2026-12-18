@@ -534,7 +534,7 @@ impl App {
             }
         });
         combo.response.on_hover_text(label(current));
-        ui.label(RichText::new(tr!("Transición", "Transition")).color(TEXT_SECONDARY));
+        ui.label(RichText::new(tr!("Transición", "Transition")).color(pal().text_secondary));
     }
 
     pub(super) fn scenes_dock(&mut self, ui: &mut egui::Ui) {
@@ -593,7 +593,7 @@ impl App {
                 egui::ScrollArea::vertical().id_salt("sources").auto_shrink([false, false]).show(ui, |ui| {
                     let items: Vec<SceneItem> = self.config.scene().items.iter().rev().cloned().collect();
                     if items.is_empty() && self.config.app_audios.is_empty() {
-                        ui.label(RichText::new(tr!("No hay ninguna fuente. Pulsa + para añadir una.", "No sources. Press + to add one.")).color(TEXT_SECONDARY));
+                        ui.label(RichText::new(tr!("No hay ninguna fuente. Pulsa + para añadir una.", "No sources. Press + to add one.")).color(pal().text_secondary));
                     }
                     for item in items {
                         self.source_row(ui, &ctx, &item, locked);
@@ -659,7 +659,7 @@ impl App {
         paint_eye(ui.painter(), eye.center(), item.visible);
         paint_lock(ui.painter(), lock.center(), item.locked);
         let text = self.source_text(item);
-        let color = if item.visible { TEXT } else { TEXT_FAINT };
+        let color = if item.visible { pal().text } else { pal().text_faint };
         let mut job = egui::text::LayoutJob::simple_singleline(text.clone(), egui::TextStyle::Body.resolve(ui.style()), color);
         job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 62.0);
         let galley = ui.painter().layout_job(job);
@@ -771,7 +771,7 @@ impl App {
                 });
                 ui.menu_button(tr!("Dispositivo de captura de vídeo", "Video Capture Device"), |ui| {
                     if self.cameras.is_empty() {
-                        ui.label(RichText::new(tr!("No se ha encontrado ninguna cámara", "No camera found")).color(TEXT_SECONDARY));
+                        ui.label(RichText::new(tr!("No se ha encontrado ninguna cámara", "No camera found")).color(pal().text_secondary));
                     }
                     for device in &self.cameras {
                         if ui.button(&device.name).clicked() {
@@ -806,7 +806,7 @@ impl App {
                     egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
                         let full = self.config.app_audios.len() >= crate::config::MAX_APP_AUDIO;
                         if full {
-                            ui.label(RichText::new(tr!("Máximo {} aplicaciones.", "At most {} applications.", crate::config::MAX_APP_AUDIO)).small().color(TEXT_SECONDARY));
+                            ui.label(RichText::new(tr!("Máximo {} aplicaciones.", "At most {} applications.", crate::config::MAX_APP_AUDIO)).small().color(pal().text_secondary));
                         }
                         for app in &self.audio_apps {
                             let text = format!("{}  ·  {}", app.exe, app.title);
@@ -1146,7 +1146,7 @@ impl App {
                     }
                     if let Some(e) = &error {
                         ui.add_space(4.0);
-                        ui.colored_label(RED, tr!("No se pudo cargar: {}", "Could not load: {}", e));
+                        ui.colored_label(pal().red, tr!("No se pudo cargar: {}", "Could not load: {}", e));
                     }
                 });
             });
@@ -1251,19 +1251,19 @@ impl App {
             && let Some(l) = under(p)
             && Some(l.0) != self.scene_ui.selected
         {
-            painter.rect_stroke(l.2, 0.0, Stroke::new(1.0, ACCENT_BRIGHT.gamma_multiply(0.6)), egui::StrokeKind::Inside);
+            painter.rect_stroke(l.2, 0.0, Stroke::new(1.0, pal().accent_bright.gamma_multiply(0.6)), egui::StrokeKind::Inside);
         }
         let selected = self.scene_ui.selected.and_then(|id| layers.iter().find(|l| l.0 == id).copied());
         let scene = self.config.scene();
         let grabbable = selected.filter(|l| scene.find(l.0).is_some_and(|i| !i.locked));
         if let Some((_, _, rect)) = selected {
-            painter.rect_stroke(rect, 0.0, Stroke::new(1.5, ACCENT), egui::StrokeKind::Middle);
+            painter.rect_stroke(rect, 0.0, Stroke::new(1.5, pal().accent), egui::StrokeKind::Middle);
         }
         if let Some((_, _, rect)) = grabbable {
             for h in Handle::ALL {
                 let square = Rect::from_center_size(h.pos(rect), vec2(Handle::DRAWN, Handle::DRAWN));
                 painter.rect_filled(square, 1.0, Color32::WHITE);
-                painter.rect_stroke(square, 1.0, Stroke::new(1.0, ACCENT), egui::StrokeKind::Inside);
+                painter.rect_stroke(square, 1.0, Stroke::new(1.0, pal().accent), egui::StrokeKind::Inside);
             }
         }
         let hovered_handle = response.hover_pos().and_then(|p| grabbable.and_then(|l| Handle::at(l.2, p)));
@@ -1388,12 +1388,12 @@ fn unique_name(scenes: &[Scene], name: &str) -> String {
 }
 
 fn scene_row(ui: &mut egui::Ui, text: &str, active: bool) -> egui::Response {
-    select_row(ui, text, active, 24.0, TEXT)
+    select_row(ui, text, active, 24.0, pal().text)
 }
 
 /// An eye, open while the layer shows; crossed out while it is hidden.
 fn paint_eye(painter: &egui::Painter, c: egui::Pos2, open: bool) {
-    let color = if open { TEXT_SECONDARY } else { TEXT_FAINT };
+    let color = if open { pal().text_secondary } else { pal().text_faint };
     let stroke = Stroke::new(1.3, color);
     let points: Vec<egui::Pos2> = (0..=16)
         .map(|k| {
@@ -1410,7 +1410,7 @@ fn paint_eye(painter: &egui::Painter, c: egui::Pos2, open: bool) {
 
 /// A padlock, shut while the layer is locked.
 fn paint_lock(painter: &egui::Painter, c: egui::Pos2, locked: bool) {
-    let color = if locked { TEXT } else { TEXT_FAINT };
+    let color = if locked { pal().text } else { pal().text_faint };
     let body = Rect::from_center_size(c + vec2(0.0, 2.0), vec2(9.0, 7.0));
     if locked {
         painter.rect_filled(body, 1.0, color);
@@ -1500,7 +1500,7 @@ fn motion_blur_fields(ui: &mut egui::Ui, m: &mut MotionBlur) {
                 "Directional suits 60 FPS sources (games, ML, phone mirroring). Frame Blend needs a source faster than the recording (120+ FPS)."
             ))
             .small()
-            .color(TEXT_FAINT),
+            .color(pal().text_faint),
         );
         ui.label(
             RichText::new(tr!(
@@ -1508,7 +1508,7 @@ fn motion_blur_fields(ui: &mut egui::Ui, m: &mut MotionBlur) {
                 "Runs best on a discrete GTX, RTX, RX or Arc GPU; on a light GPU use Fast (6)."
             ))
             .small()
-            .color(TEXT_FAINT),
+            .color(pal().text_faint),
         );
     });
     *m = m.clamped();
@@ -1643,12 +1643,12 @@ fn browser_fields(ui: &mut egui::Ui, b: &mut BrowserItem, status: Option<&crate:
         }
         let invalid = crate::browser::validate_url(&b.url).err();
         let (color, text) = match (invalid, status) {
-            (Some(e), _) => (RED, e),
-            (None, Some(Status::Error(e))) => (RED, e.clone()),
-            (None, Some(Status::Active)) => (GREEN, tr!("Activo", "Active").to_owned()),
-            (None, Some(Status::Loading)) => (AMBER, tr!("Cargando…", "Loading…").to_owned()),
-            (None, None) if !visible => (TEXT_SECONDARY, tr!("Cerrado (oculto)", "Closed (hidden)").to_owned()),
-            (None, None) => (TEXT_SECONDARY, "-".to_owned()),
+            (Some(e), _) => (pal().red, e),
+            (None, Some(Status::Error(e))) => (pal().red, e.clone()),
+            (None, Some(Status::Active)) => (pal().green, tr!("Activo", "Active").to_owned()),
+            (None, Some(Status::Loading)) => (pal().amber, tr!("Cargando…", "Loading…").to_owned()),
+            (None, None) if !visible => (pal().text_secondary, tr!("Cerrado (oculto)", "Closed (hidden)").to_owned()),
+            (None, None) => (pal().text_secondary, "-".to_owned()),
         };
         ui.add(egui::Label::new(RichText::new(text).small().color(color)).wrap());
     });
@@ -1681,13 +1681,13 @@ fn font_field(ui: &mut egui::Ui, t: &mut TextItem, fonts: &super::font_ui::FontC
             };
             let installed: Vec<&String> = fonts.installed.iter().filter(|f| hit(f)).collect();
             if !installed.is_empty() {
-                ui.label(RichText::new(tr!("Descargadas e importadas", "Downloaded and imported")).small().color(TEXT_SECONDARY));
+                ui.label(RichText::new(tr!("Descargadas e importadas", "Downloaded and imported")).small().color(pal().text_secondary));
                 for name in installed {
                     pick(ui, name);
                 }
                 ui.separator();
             }
-            ui.label(RichText::new(tr!("Fuentes del sistema", "System fonts")).small().color(TEXT_SECONDARY));
+            ui.label(RichText::new(tr!("Fuentes del sistema", "System fonts")).small().color(pal().text_secondary));
             if fonts.system.is_empty() {
                 ui.spinner();
             }

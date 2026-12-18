@@ -342,7 +342,7 @@ impl App {
             };
 
             ui.horizontal(|ui| {
-                ui.add(egui::Label::new(RichText::new(&row.label).color(TEXT)).truncate()).on_hover_text(&row.label);
+                ui.add(egui::Label::new(RichText::new(&row.label).color(pal().text)).truncate()).on_hover_text(&row.label);
                 if device_channel {
                     if live.is_some() {
                         // Device and Default/Disabled, as in Settings › Audio, without leaving
@@ -395,27 +395,27 @@ impl App {
                     }
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(RichText::new(vol_db_text).monospace().color(TEXT));
+                    ui.label(RichText::new(vol_db_text).monospace().color(pal().text));
                     if let Some(e) = live.and_then(|input| input.error()) {
-                        ui.label(RichText::new("Error").small().color(RED)).on_hover_text(e);
+                        ui.label(RichText::new("Error").small().color(pal().red)).on_hover_text(e);
                     }
                     if row.not_running {
-                        ui.label(RichText::new(tr!("(no se está ejecutando)", "(not running)")).small().color(TEXT_SECONDARY));
+                        ui.label(RichText::new(tr!("(no se está ejecutando)", "(not running)")).small().color(pal().text_secondary));
                     }
                     if row.id == ChannelId::Mic && mic_warning {
-                        ui.label(RichText::new(tr!("Mic silenciado mientras hablas", "Mic muted while talking")).small().color(AMBER))
+                        ui.label(RichText::new(tr!("Mic silenciado mientras hablas", "Mic muted while talking")).small().color(pal().amber))
                             .on_hover_text(tr!("Mic/Aux está silenciado pero capta tu voz. Quita el silencio para que se te oiga.", "Mic/Aux is muted but picks up your voice. Unmute it to be heard."));
                     }
                     // What is on, in short: filters, monitoring, the tracks besides Track 1.
                     if row.settings.monitor.monitored() {
-                        badge(ui, "MON", ACCENT_BRIGHT).on_hover_text(row.settings.monitor.label());
+                        badge(ui, "MON", pal().accent_bright).on_hover_text(row.settings.monitor.label());
                     }
                     if row.settings.filters.any() {
-                        badge(ui, "FX", ACCENT_BRIGHT).on_hover_text(tr!("Filtros activos", "Filters on"));
+                        badge(ui, "FX", pal().accent_bright).on_hover_text(tr!("Filtros activos", "Filters on"));
                     }
                     if multi_track && row.settings.tracks != crate::audio::TrackMask::default() {
                         let tracks: String = (0..TRACKS).filter(|&t| row.settings.tracks.has(t)).map(|t| (t + 1).to_string()).collect();
-                        badge(ui, &format!("T{tracks}"), TEXT_SECONDARY).on_hover_text(tr!("Pistas de audio", "Audio Tracks"));
+                        badge(ui, &format!("T{tracks}"), pal().text_secondary).on_hover_text(tr!("Pistas de audio", "Audio Tracks"));
                     }
                 });
             });
@@ -456,7 +456,7 @@ impl App {
             // Channels apart by a hairline, as the strips of a console.
             ui.add_space(4.0);
             let y = ui.cursor().min.y;
-            ui.painter().hline(ui.max_rect().x_range(), y, Stroke::new(1.0, HAIRLINE));
+            ui.painter().hline(ui.max_rect().x_range(), y, Stroke::new(1.0, pal().hairline));
             ui.add_space(5.0);
             self.set_volume(&row.id, volume, muted);
         }
@@ -480,7 +480,7 @@ impl App {
         }
         let limiting = matches!(&self.rec, RecState::Active { mixer: Some(mixer), .. } if mixer.limiting());
         if limiting {
-            ui.label(RichText::new(tr!("Mezcla al límite: baja algún volumen", "Mix at its limit: lower a volume")).small().color(RED)).on_hover_text(tr!(
+            ui.label(RichText::new(tr!("Mezcla al límite: baja algún volumen", "Mix at its limit: lower a volume")).small().color(pal().red)).on_hover_text(tr!(
                 "Los canales juntos superan el máximo. Para que no se distorsione, la grabación baja el volumen en esos momentos.",
                 "The channels add up to more than the maximum. To keep it from distorting, the recording lowers the volume at those moments."
             ));
@@ -492,7 +492,7 @@ impl App {
                     "Windows can leave only one application out of Desktop Audio: the others are heard twice. Mute Desktop Audio while capturing several applications."
                 ))
                 .small()
-                .color(AMBER),
+                .color(pal().amber),
             ));
             if ui.add(Button::new(tr!("Silenciar audio del escritorio", "Mute Desktop Audio")).small()).clicked() {
                 self.config.system_muted = true;
@@ -508,14 +508,14 @@ impl App {
                     "The monitor plays on the output Desktop Audio records: it may be heard twice or echo. Use another monitoring device."
                 ))
                 .small()
-                .color(AMBER),
+                .color(pal().amber),
             ));
         }
         if let Some(e) = self.monitor.as_ref().and_then(Monitor::error) {
-            ui.add(egui::Label::new(RichText::new(tr!("Monitorización de audio: {}", "Audio monitoring: {}", e)).small().color(RED)));
+            ui.add(egui::Label::new(RichText::new(tr!("Monitorización de audio: {}", "Audio monitoring: {}", e)).small().color(pal().red)));
         }
         if !any {
-            ui.label(RichText::new(tr!("No hay dispositivos de audio activos.\nActívalos en Ajustes › Audio.", "No active audio devices.\nEnable them in Settings › Audio.")).color(TEXT_SECONDARY));
+            ui.label(RichText::new(tr!("No hay dispositivos de audio activos.\nActívalos en Ajustes › Audio.", "No active audio devices.\nEnable them in Settings › Audio.")).color(pal().text_secondary));
         }
     }
 
@@ -566,7 +566,7 @@ impl App {
                         ui.checkbox(&mut f.gate.enabled, tr!("Activar", "Enable"));
                         if f.gate.enabled {
                             let open = input.as_ref().is_none_or(|i| i.gate_open());
-                            let (color, text) = if open { (GREEN, tr!("Abierta", "Open")) } else { (TEXT_SECONDARY, tr!("Cerrada", "Closed")) };
+                            let (color, text) = if open { (pal().green, tr!("Abierta", "Open")) } else { (pal().text_secondary, tr!("Cerrada", "Closed")) };
                             ui.label(RichText::new(format!("• {text}")).color(color));
                         }
                     });
@@ -649,7 +649,7 @@ impl App {
                             "Track 1 is the stream's, and the one players play by default."
                         ))
                         .small()
-                        .color(TEXT_SECONDARY),
+                        .color(pal().text_secondary),
                     ));
                     if !multi_track {
                         ui.add(egui::Label::new(
@@ -658,7 +658,7 @@ impl App {
                                 "Tracks 2 to 4 are recorded with multi-track recording (Settings › Audio)."
                             ))
                             .small()
-                            .color(TEXT_SECONDARY),
+                            .color(pal().text_secondary),
                         ));
                     }
                 });
@@ -698,7 +698,7 @@ fn ms_row(ui: &mut egui::Ui, label: &str, value: &mut f32, max: f32) {
 /// What is on in a channel (filters, monitoring, tracks), framed by a hairline.
 fn badge(ui: &mut egui::Ui, text: &str, color: Color32) -> egui::Response {
     egui::Frame::new()
-        .stroke(Stroke::new(1.0, HAIRLINE_STRONG))
+        .stroke(Stroke::new(1.0, pal().hairline_strong))
         .corner_radius(2)
         .inner_margin(Margin::symmetric(3, 0))
         .show(ui, |ui| ui.label(RichText::new(text).monospace().size(10.0).color(color)))

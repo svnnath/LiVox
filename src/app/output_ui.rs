@@ -106,7 +106,7 @@ pub(super) fn encoder_rows(ui: &mut egui::Ui, c: &mut Config) {
                         "HEVC and AV1 apply to recording and the replay buffer only: streams are always H.264."
                     ))
                     .small()
-                    .color(AMBER),
+                    .color(pal().amber),
                 )
                 .wrap(),
             );
@@ -181,7 +181,7 @@ pub(super) fn file_rows(ui: &mut egui::Ui, c: &mut Config, scene: &str) {
             }
         });
         let preview = format!("{}.mp4", file_stem(&c.filename_template, crate::platform::sys::local_time(), scene));
-        ui.add(egui::Label::new(RichText::new(preview).small().color(TEXT_SECONDARY)).truncate());
+        ui.add(egui::Label::new(RichText::new(preview).small().color(pal().text_secondary)).truncate());
     });
     ui.end_row();
 
@@ -243,7 +243,7 @@ pub(super) fn recording_bitrate_row(ui: &mut egui::Ui, c: &mut Config, source: O
                 }
                 None => {
                     if let Some((w, h)) = actual_output(c, source) {
-                        ui.label(RichText::new(tr!("Automático: {} kbps", "Automatic: {} kbps", c.quality.bitrate(w, h, c.fps) / 1000)).small().color(TEXT_SECONDARY));
+                        ui.label(RichText::new(tr!("Automático: {} kbps", "Automatic: {} kbps", c.quality.bitrate(w, h, c.fps) / 1000)).small().color(pal().text_secondary));
                     }
                 }
             }
@@ -270,7 +270,7 @@ pub(super) fn video_rows(ui: &mut egui::Ui, c: &mut Config, source: Option<(u32,
                 });
             }
             if let Some((w, h)) = actual_output(c, source) {
-                ui.label(RichText::new(tr!("Salida real: {}×{}", "Actual output: {}×{}", w, h)).small().color(TEXT_SECONDARY));
+                ui.label(RichText::new(tr!("Salida real: {}×{}", "Actual output: {}×{}", w, h)).small().color(pal().text_secondary));
             }
             // A preset larger than the source leaves it as it is: say so, and how to get that size.
             let preset_unused = !matches!(c.resolution, Resolution::Native | Resolution::Custom(..))
@@ -284,7 +284,7 @@ pub(super) fn video_rows(ui: &mut egui::Ui, c: &mut Config, source: Option<(u32,
                             "Presets only scale down: a smaller source keeps its size. Choose Custom for an exact size such as 1920×1080."
                         ))
                         .small()
-                        .color(TEXT_FAINT),
+                        .color(pal().text_faint),
                     )
                     .wrap(),
                 );
@@ -306,7 +306,7 @@ pub(super) fn video_rows(ui: &mut egui::Ui, c: &mut Config, source: Option<(u32,
                         "120 FPS needs a fast GPU and encoder; if frames are dropped, use 60."
                     ))
                     .small()
-                    .color(AMBER),
+                    .color(pal().amber),
                 )
                 .wrap(),
             );
@@ -377,7 +377,7 @@ pub(super) fn upscale_rows(ui: &mut egui::Ui, c: &mut Config, frame: &eframe::Fr
         } else {
             tr!("El nuevo archivo se guarda junto al original, terminado en _{}.", "The new file is saved beside the original, ending in _{}.", u.target.tag())
         };
-        ui.add(egui::Label::new(RichText::new(note).small().color(TEXT_FAINT)).wrap());
+        ui.add(egui::Label::new(RichText::new(note).small().color(pal().text_faint)).wrap());
     });
     ui.end_row();
     ui.label("FFmpeg");
@@ -386,10 +386,10 @@ pub(super) fn upscale_rows(ui: &mut egui::Ui, c: &mut Config, frame: &eframe::Fr
         ui.horizontal(|ui| {
             let browse = tr!("Examinar", "Browse");
             let (text, color) = match &detection {
-                Detection::Checking => (tr!("Buscando FFmpeg…", "Looking for FFmpeg…").to_owned(), TEXT_SECONDARY),
-                Detection::Missing => (tr!("FFmpeg no encontrado", "FFmpeg not found").to_owned(), AMBER),
-                Detection::Broken(e) => (e.clone(), RED),
-                Detection::Found(kit) => (tr!("Encontrado · codificador {}", "Found · encoder {}", kit.encoder.label()), GREEN),
+                Detection::Checking => (tr!("Buscando FFmpeg…", "Looking for FFmpeg…").to_owned(), pal().text_secondary),
+                Detection::Missing => (tr!("FFmpeg no encontrado", "FFmpeg not found").to_owned(), pal().amber),
+                Detection::Broken(e) => (e.clone(), pal().red),
+                Detection::Found(kit) => (tr!("Encontrado · codificador {}", "Found · encoder {}", kit.encoder.label()), pal().green),
             };
             let width = fit(ui, 260.0, button_width(ui, browse));
             ui.add_sized([width, ui.spacing().interact_size.y], egui::Label::new(RichText::new(text).color(color)).truncate()).on_hover_text(match &detection {
@@ -413,10 +413,10 @@ pub(super) fn upscale_rows(ui: &mut egui::Ui, c: &mut Config, frame: &eframe::Fr
         let note = match &detection {
             Detection::Missing | Detection::Broken(_) => Some((
                 tr!("Instálalo con «winget install Gyan.FFmpeg» o elige ffmpeg.exe con Examinar.", "Install it with \"winget install Gyan.FFmpeg\", or choose ffmpeg.exe with Browse."),
-                TEXT_FAINT,
+                pal().text_faint,
             )),
             Detection::Found(kit) if !kit.cas && u.sharpen != UpscaleSharpen::Off => {
-                Some((tr!("Este FFmpeg no tiene el filtro CAS: se escala sin nitidez.", "This FFmpeg has no CAS filter: upscales are not sharpened."), AMBER))
+                Some((tr!("Este FFmpeg no tiene el filtro CAS: se escala sin nitidez.", "This FFmpeg has no CAS filter: upscales are not sharpened."), pal().amber))
             }
             _ => None,
         };

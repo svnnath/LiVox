@@ -479,7 +479,7 @@ impl App {
         // Fonts downloaded or imported for text layers, private to this process, before any text
         // is drawn.
         crate::fonts::load_installed();
-        apply_theme(&cc.egui_ctx);
+        apply_theme(&cc.egui_ctx, config.theme);
         let font_warning = apply_language(&cc.egui_ctx, config.language, crate::platform::sys::cjk_font);
         let actions = Arc::new(Mutex::new(Vec::new()));
         let bound_actions: Arc<Mutex<Vec<Action>>> = Arc::default();
@@ -2275,6 +2275,7 @@ impl App {
         let c = &mut self.config;
         c.output_dir = typed_output_dir(new.output_dir, &c.output_dir);
         c.language = new.language;
+        c.theme = new.theme;
         c.minimize_to_tray = new.minimize_to_tray;
         c.notifications = new.notifications;
         c.confirm_stream_start = new.confirm_stream_start;
@@ -2323,6 +2324,9 @@ impl App {
         let on_other = |input: &Option<Input>, wanted: Option<&str>| input.as_ref().is_some_and(|i| i.device.as_deref() != wanted);
         let system_changed = (old.system_audio, &old.system_device) != (c.system_audio, &c.system_device) || on_other(&self.system, self.system_device());
         let mic_changed = (old.mic, &old.mic_device) != (c.mic, &c.mic_device) || on_other(&self.mic, connected(&c.mic_device, &self.mic_devices));
+        if old.theme != c.theme {
+            apply_theme(&self.ctx, c.theme);
+        }
         if old.language != c.language {
             if let Some(warning) = apply_language(&self.ctx, c.language, crate::platform::sys::cjk_font) {
                 self.set_status(warning, None, true);
@@ -2525,10 +2529,10 @@ impl App {
         if let Some((w, h)) = frame.filter(|&(w, _)| w > 0) {
             let zoom = canvas.width() * ui.ctx().pixels_per_point() / w as f32 * 100.0;
             let text = format!("{w}×{h}  ·  {} fps  ·  {zoom:.0}%", self.config.fps);
-            let galley = painter.layout_no_wrap(text, FontId::monospace(11.0), TEXT_SECONDARY);
+            let galley = painter.layout_no_wrap(text, FontId::monospace(11.0), pal().text_secondary);
             // Left out when the tally needs the room (a narrow window).
             if strip.left() + 2.0 + galley.size().x + 12.0 <= right {
-                painter.galley(pos2(strip.left() + 2.0, y - galley.size().y / 2.0), galley, TEXT_SECONDARY);
+                painter.galley(pos2(strip.left() + 2.0, y - galley.size().y / 2.0), galley, pal().text_secondary);
             }
         }
     }
@@ -2611,14 +2615,14 @@ impl App {
         let tallies = self.tallies();
         if tallies.iter().any(|(t, _)| matches!(t, Tally::Live | Tally::Rec)) {
             // Going out: the monitor's edge turns red, outside the picture.
-            painter.rect_stroke(canvas, 0.0, Stroke::new(2.0, TALLY_RED), egui::StrokeKind::Outside);
+            painter.rect_stroke(canvas, 0.0, Stroke::new(2.0, pal().tally_red), egui::StrokeKind::Outside);
         } else {
-            painter.rect_stroke(canvas, 0.0, Stroke::new(1.0, HAIRLINE), egui::StrokeKind::Outside);
+            painter.rect_stroke(canvas, 0.0, Stroke::new(1.0, pal().hairline), egui::StrokeKind::Outside);
         }
         self.preview_strip(ui, strip, preview_source, canvas, &tallies);
         if !self.config.preview && !self.picking_region && self.selected.is_some() {
             let msg = tr!("Vista previa desactivada · clic derecho para activarla", "Preview disabled · right-click to enable it");
-            painter.text(canvas.center(), Align2::CENTER_CENTER, msg, FontId::proportional(15.0), TEXT_SECONDARY);
+            painter.text(canvas.center(), Align2::CENTER_CENTER, msg, FontId::proportional(15.0), pal().text_secondary);
             return;
         }
         match &self.texture {
@@ -2628,7 +2632,7 @@ impl App {
             }
             None => {
                 let msg = if self.selected.is_none() { tr!("Añade una fuente con el botón +", "Add a source with the + button") } else { "" };
-                painter.text(canvas.center(), Align2::CENTER_CENTER, msg, FontId::proportional(15.0), TEXT_SECONDARY);
+                painter.text(canvas.center(), Align2::CENTER_CENTER, msg, FontId::proportional(15.0), pal().text_secondary);
             }
         }
         let Some(source) = source.filter(|_| self.texture.is_some()) else { return };
@@ -2709,8 +2713,8 @@ impl App {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
         }
         if body.hovered() || resizing || self.camera_drag.is_some() {
-            painter.rect_stroke(rect, 0.0, Stroke::new(1.5, ACCENT_BRIGHT), egui::StrokeKind::Inside);
-            painter.rect_filled(handle.shrink(2.0), 1.0, ACCENT_BRIGHT);
+            painter.rect_stroke(rect, 0.0, Stroke::new(1.5, pal().accent_bright), egui::StrokeKind::Inside);
+            painter.rect_filled(handle.shrink(2.0), 1.0, pal().accent_bright);
         }
         body.on_hover_text(tr!("Arrastra para mover la cámara; arrastra su esquina para cambiar el tamaño", "Drag to move the camera; drag its corner to resize it"));
     }
@@ -2807,7 +2811,7 @@ impl App {
                     let text = tr!("Detener Grabación", "Stop Recording");
                     let paused = self.is_paused();
                     let stop = ui.add_sized([full - height - 4.0, height], Button::new(text));
-                    status_dot(ui, &stop, text, if paused { AMBER } else { RED });
+                    status_dot(ui, &stop, text, if paused { pal().amber } else { pal().red });
                     if stop.on_hover_text(hotkey_hint(&self.config.hotkeys.record, &self.config.hotkeys.second.record)).clicked() {
                         self.handle(&ctx, Action::ToggleRecording);
                     }
@@ -2832,7 +2836,7 @@ impl App {
             if self.is_replaying() {
                 let text = tr!("Detener búfer de repetición", "Stop Replay Buffer");
                 let stop = ui.add_sized([full - height - 4.0, height], Button::new(text));
-                status_dot(ui, &stop, text, ACCENT);
+                status_dot(ui, &stop, text, pal().accent);
                 if stop.on_hover_text(hint).clicked() {
                     self.handle(&ctx, Action::ToggleReplay);
                 }
@@ -2851,7 +2855,7 @@ impl App {
         // The utilities, apart from the outputs: one row when the three fit, else two.
         ui.add_space(6.0);
         let line = ui.cursor().min.y;
-        ui.painter().hline(ui.max_rect().x_range(), line, Stroke::new(1.0, HAIRLINE));
+        ui.painter().hline(ui.max_rect().x_range(), line, Stroke::new(1.0, pal().hairline));
         ui.add_space(6.0);
         let stats = tr!("Estadísticas", "Stats");
         let settings = tr!("Ajustes", "Settings");
@@ -2885,7 +2889,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.set_min_height(18.0);
             if let Some(status) = &self.status {
-                let color = if status.error { RED } else { TEXT_SECONDARY };
+                let color = if status.error { pal().red } else { pal().text_secondary };
                 let label = ui.add(
                     egui::Label::new(RichText::new(&status.text).small().color(color)).truncate().sense(Sense::click()),
                 );
@@ -2899,7 +2903,7 @@ impl App {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 self.recording_indicator(ui);
                 separator_dot(ui);
-                let cpu = ui.add(egui::Label::new(telemetry(format!("CPU {:>5.1}%", self.cpu.percent), TEXT_SECONDARY)).sense(Sense::click()));
+                let cpu = ui.add(egui::Label::new(telemetry(format!("CPU {:>5.1}%", self.cpu.percent), pal().text_secondary)).sense(Sense::click()));
                 if cpu.on_hover_text(tr!("Clic para ver las estadísticas", "Click to show the stats")).clicked() {
                     self.stream_ui.stats_open = true;
                 }
@@ -2907,7 +2911,7 @@ impl App {
                 self.upscale_indicator(ui);
                 if let Some(release) = &self.update {
                     let text = tr!("Nueva versión {} disponible", "New version {} available", release.version);
-                    let link = ui.add(egui::Label::new(RichText::new(text).small().color(ACCENT_BRIGHT).underline()).sense(Sense::click()));
+                    let link = ui.add(egui::Label::new(RichText::new(text).small().color(pal().accent_bright).underline()).sense(Sense::click()));
                     if link.clicked() {
                         self.update_dialog = true;
                     }
@@ -2930,7 +2934,7 @@ impl App {
             View::Running { tag, percent, queued } => format!("{} (+{queued})", tr!("Escalando {} · {}%", "Upscaling {} · {}%", tag, percent)),
             View::Queued(n) => tr!("Escalado en cola ({})", "Upscale queued ({})", n),
         };
-        ui.label(telemetry(text, ACCENT_BRIGHT)).on_hover_text(tr!(
+        ui.label(telemetry(text, pal().accent_bright)).on_hover_text(tr!(
             "Solo se ejecuta mientras no se graba ni se transmite.",
             "Runs only while nothing is recording or streaming."
         ));
@@ -2943,18 +2947,18 @@ impl App {
         if self.is_session_active() {
             if let Some(fps) = t.fps {
                 separator_dot(ui);
-                ui.label(telemetry(format!("{fps:>5.1} fps"), TEXT_SECONDARY));
+                ui.label(telemetry(format!("{fps:>5.1} fps"), pal().text_secondary));
             }
             if let Some(name) = &t.encoder {
                 separator_dot(ui);
-                ui.label(telemetry(encoder_badge(name), ACCENT_BRIGHT)).on_hover_text(name);
+                ui.label(telemetry(encoder_badge(name), pal().accent_bright)).on_hover_text(name);
             }
         }
         if let Some(free) = *t.disk_free.lock().unwrap() {
             let color = match disk_level(free) {
-                DiskLevel::Critical => RED,
-                DiskLevel::Low => AMBER,
-                DiskLevel::Ok => TEXT_SECONDARY,
+                DiskLevel::Critical => pal().red,
+                DiskLevel::Low => pal().amber,
+                DiskLevel::Ok => pal().text_secondary,
             };
             separator_dot(ui);
             ui.label(telemetry(tr!("Disco: {}", "Disk: {}", format_bytes(free)), color))
@@ -2962,7 +2966,7 @@ impl App {
         }
         if t.mic_warning {
             separator_dot(ui);
-            ui.label(RichText::new(tr!("Mic silenciado mientras hablas", "Mic muted while talking")).small().color(AMBER));
+            ui.label(RichText::new(tr!("Mic silenciado mientras hablas", "Mic muted while talking")).small().color(pal().amber));
         }
     }
 
@@ -2974,23 +2978,23 @@ impl App {
                 StreamConnectionState::Live => {
                     let secs = st.live_since.map_or(0, |t| t.elapsed().as_secs());
                     let time = format!("{:02}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60);
-                    let color = if st.dropped_frames > 0 || matches!(health, Some(StreamHealth::Starting | StreamHealth::Stalled(_))) { AMBER } else { GREEN };
+                    let color = if st.dropped_frames > 0 || matches!(health, Some(StreamHealth::Starting | StreamHealth::Stalled(_))) { pal().amber } else { pal().green };
                     (color, format!("LIVE {time}"))
                 }
-                StreamConnectionState::Connecting => (AMBER, tr!("Conectando…", "Connecting…").to_owned()),
-                StreamConnectionState::Reconnecting(n) => (AMBER, format!("{} (#{n})", tr!("Reconectando…", "Reconnecting…"))),
-                StreamConnectionState::Failed(_) => (RED, tr!("Error de transmisión", "Stream error").to_owned()),
-                StreamConnectionState::Stopped => (TEXT_FAINT, "LIVE 00:00:00".to_owned()),
+                StreamConnectionState::Connecting => (pal().amber, tr!("Conectando…", "Connecting…").to_owned()),
+                StreamConnectionState::Reconnecting(n) => (pal().amber, format!("{} (#{n})", tr!("Reconectando…", "Reconnecting…"))),
+                StreamConnectionState::Failed(_) => (pal().red, tr!("Error de transmisión", "Stream error").to_owned()),
+                StreamConnectionState::Stopped => (pal().text_faint, "LIVE 00:00:00".to_owned()),
             };
             if st.dropped_frames > 0 {
-                ui.label(telemetry(format!("Drop {}", st.dropped_frames), AMBER));
+                ui.label(telemetry(format!("Drop {}", st.dropped_frames), pal().amber));
             }
             match health {
                 Some(StreamHealth::Flowing(k)) => {
-                    ui.label(telemetry(format!("{k:>5} kb/s"), TEXT_SECONDARY));
+                    ui.label(telemetry(format!("{k:>5} kb/s"), pal().text_secondary));
                 }
                 Some(h) => {
-                    let label = ui.label(telemetry(rate_text(h), AMBER));
+                    let label = ui.label(telemetry(rate_text(h), pal().amber));
                     if matches!(h, StreamHealth::Stalled(_)) {
                         label.on_hover_text(tr!(
                             "Conectado, pero no se envían datos. Revisa la conexión a Internet.",
@@ -3001,7 +3005,7 @@ impl App {
                 // Connecting, reconnecting, failed or stopped: there is no rate to show.
                 None => {}
             }
-            ui.label(telemetry(label, TEXT));
+            ui.label(telemetry(label, pal().text));
             // The connection's health: green, amber while it struggles, red when it failed.
             let (dot, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
             ui.painter().circle_filled(dot.center(), 3.5, health_color);
@@ -3009,7 +3013,7 @@ impl App {
             separator_dot(ui);
         }
         if self.is_replaying() {
-            ui.label(RichText::new(tr!("Búfer de repetición activo", "Replay buffer active")).small().color(ACCENT_BRIGHT));
+            ui.label(RichText::new(tr!("Búfer de repetición activo", "Replay buffer active")).small().color(pal().accent_bright));
             separator_dot(ui);
         }
         let (Some(session), RecState::Active { recording: Some(_), .. }) = (self.active_session(), &self.rec) else {
@@ -3019,7 +3023,7 @@ impl App {
         let shared = &session.shared;
         if !shared.encoder_ready.load(Ordering::Acquire) {
             // Hardware encoder start-up takes 0.2–1 s (more when cold); nothing is recorded yet.
-            ui.label(RichText::new(tr!("Preparando…", "Starting…")).small().color(TEXT_SECONDARY));
+            ui.label(RichText::new(tr!("Preparando…", "Starting…")).small().color(pal().text_secondary));
             ui.spinner();
             return;
         }
@@ -3030,15 +3034,15 @@ impl App {
         let secs = recorded.as_secs();
         let time = format!("{:02}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60);
         if paused {
-            status_icon(ui, Icon::Pause, Some(AMBER), &time);
+            status_icon(ui, Icon::Pause, Some(pal().amber), &time);
         } else {
-            status_icon(ui, Icon::Record, Some(RED), &time);
+            status_icon(ui, Icon::Record, Some(pal().red), &time);
         }
         if let Some((encoded, lagged)) = shared.encoder.lock().unwrap().as_ref().map(|e| e.stats())
             && lagged > 0
         {
             let pct = lagged as f64 * 100.0 / (encoded + lagged).max(1) as f64;
-            ui.label(RichText::new(tr!("Fotogramas perdidos {} ({:.1}%)", "Dropped frames {} ({:.1}%)", lagged, pct)).small().color(AMBER))
+            ui.label(RichText::new(tr!("Fotogramas perdidos {} ({:.1}%)", "Dropped frames {} ({:.1}%)", lagged, pct)).small().color(pal().amber))
                 .on_hover_text(tr!("El equipo no da abasto: prueba a bajar la resolución o los FPS en Ajustes › Vídeo", "This computer can't keep up: try a lower resolution or FPS in Settings › Video"));
         }
     }
@@ -3093,11 +3097,11 @@ impl App {
                         }
                     });
                     let (line, _) = ui.allocate_exact_size(vec2(9.0, body), Sense::hover());
-                    ui.painter().vline(line.center().x, line.y_range(), Stroke::new(1.0, HAIRLINE_STRONG));
+                    ui.painter().vline(line.center().x, line.y_range(), Stroke::new(1.0, pal().hairline_strong));
                     ui.allocate_ui_with_layout(vec2(ui.available_width(), body), Layout::top_down(Align::Min), |ui| {
                         ui.set_min_height(body);
                         if recording {
-                            ui.label(RichText::new(tr!("Detén la grabación y el búfer de repetición para cambiar estos ajustes.", "Stop recording and the replay buffer to change these settings.")).color(AMBER));
+                            ui.label(RichText::new(tr!("Detén la grabación y el búfer de repetición para cambiar estos ajustes.", "Stop recording and the replay buffer to change these settings.")).color(pal().amber));
                             ui.add_space(6.0);
                         }
                         ui.add_enabled_ui(!recording, |ui| {
@@ -3117,7 +3121,7 @@ impl App {
                 });
                 ui.add_space(8.0);
                 let y = ui.cursor().min.y;
-                ui.painter().hline(ui.max_rect().x_range(), y, Stroke::new(1.0, HAIRLINE));
+                ui.painter().hline(ui.max_rect().x_range(), y, Stroke::new(1.0, pal().hairline));
                 ui.add_space(10.0);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui.add(Button::new(tr!("Cancelar", "Cancel")).min_size(vec2(90.0, 26.0))).clicked() {
@@ -3276,11 +3280,11 @@ impl App {
                 match &self.updating {
                     Updating::Failed(e) => {
                         ui.add_space(6.0);
-                        ui.label(RichText::new(e).color(RED));
+                        ui.label(RichText::new(e).color(pal().red));
                     }
                     _ if installer.is_some() => {
                         ui.add_space(6.0);
-                        ui.label(RichText::new(tr!("LiVox se cierra, se actualiza y se vuelve a abrir.", "LiVox closes, updates and opens again.")).color(TEXT_SECONDARY));
+                        ui.label(RichText::new(tr!("LiVox se cierra, se actualiza y se vuelve a abrir.", "LiVox closes, updates and opens again.")).color(pal().text_secondary));
                     }
                     _ => {}
                 }
@@ -3401,6 +3405,9 @@ fn settings_page(
                 };
                 combo(ui, "language", &mut c.language, &options, name, 260.0);
                 ui.end_row();
+                ui.label(tr!("Tema", "Theme"));
+                combo(ui, "theme", &mut c.theme, &crate::config::Theme::ALL, |t| t.name().to_owned(), 260.0);
+                ui.end_row();
                 ui.label(tr!("Bandeja del sistema", "System Tray"));
                 ui.checkbox(&mut c.minimize_to_tray, tr!("Minimizar a la bandeja del sistema", "Minimize to the system tray"));
                 ui.end_row();
@@ -3512,10 +3519,10 @@ fn settings_page(
                                 *tiktok_action = Some(TikTokAction::Login);
                             }
                         }
-                        let color = if view.error { RED } else if view.ready { GREEN } else { TEXT };
+                        let color = if view.error { pal().red } else if view.ready { pal().green } else { pal().text };
                         ui.add(egui::Label::new(RichText::new(&view.status).small().color(color)).wrap());
                     });
-                    ui.add(egui::Label::new(RichText::new(&view.detail).small().color(TEXT_SECONDARY)).wrap());
+                    ui.add(egui::Label::new(RichText::new(&view.detail).small().color(pal().text_secondary)).wrap());
                 }
             }
             ui.add_space(8.0);
@@ -3558,7 +3565,7 @@ fn settings_page(
                         }
                     });
                     let hint = tr!("Ajusta resolución, FPS, bitrate de transmisión y calidad de grabación.", "Sets resolution, FPS, stream bitrate and recording quality.");
-                    ui.add(egui::Label::new(RichText::new(hint).small().color(TEXT_SECONDARY)).wrap());
+                    ui.add(egui::Label::new(RichText::new(hint).small().color(pal().text_secondary)).wrap());
                 });
                 ui.end_row();
                 ui.label(tr!("Ruta de grabación", "Recording Path"));
@@ -3718,7 +3725,7 @@ fn settings_page(
             }
             c.hotkeys.scenes = scene_keys;
             ui.add_space(6.0);
-            ui.label(RichText::new(tr!("Funcionan aunque LiVox esté minimizado o en segundo plano.", "They work even when LiVox is minimized or in the background.")).small().color(TEXT_SECONDARY));
+            ui.label(RichText::new(tr!("Funcionan aunque LiVox esté minimizado o en segundo plano.", "They work even when LiVox is minimized or in the background.")).small().color(pal().text_secondary));
             #[cfg(target_os = "linux")]
             ui.label(
                 RichText::new(tr!(
@@ -3726,7 +3733,7 @@ fn settings_page(
                     "The desktop keeps the shortcuts: LiVox proposes these, and they can be changed in the system settings."
                 ))
                 .small()
-                .color(TEXT_SECONDARY),
+                .color(pal().text_secondary),
             );
         }
     }
@@ -3779,20 +3786,20 @@ impl eframe::App for App {
         self.update_camera_texture(&ctx);
         // Menu and status bar on the base tone, split from the rest by a hairline; the docks and
         // the preview's bezel on the darkest one, so the docks' boxes and the picture stand out.
-        let bar = egui::Frame::new().fill(BASE).inner_margin(Margin::symmetric(8, 3));
+        let bar = egui::Frame::new().fill(pal().base).inner_margin(Margin::symmetric(8, 3));
         egui::Panel::top("menu").frame(bar).show_separator_line(true).show(ui, |ui| self.menu_bar(ui, frame));
         egui::Panel::bottom("status")
             .frame(bar.inner_margin(Margin::symmetric(10, 3)))
             .show_separator_line(true)
             .show(ui, |ui| self.status_bar(ui));
         egui::Panel::bottom("docks")
-            .frame(egui::Frame::new().fill(VOID).inner_margin(Margin::symmetric(4, 4)))
+            .frame(egui::Frame::new().fill(pal().void).inner_margin(Margin::symmetric(4, 4)))
             .show_separator_line(false)
             .resizable(false)
             .exact_size(DOCK_HEIGHT)
             .show(ui, |ui| self.docks(ui));
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(VOID).inner_margin(Margin::same(6)))
+            .frame(egui::Frame::new().fill(pal().void).inner_margin(Margin::same(6)))
             .show(ui, |ui| self.preview_area(ui));
         self.properties_window(&ctx);
         self.audio_filters_window(&ctx);
@@ -3977,14 +3984,14 @@ fn volume_slider(ui: &mut egui::Ui, volume: &mut f32, muted: bool, width: f32) -
         let corner = ui.visuals().widgets.inactive.corner_radius;
         let y = rect.center().y;
         // The mark first, so it shows above and below the rail and the handle covers it.
-        painter.line_segment([pos2(rect.center().x, y - radius), pos2(rect.center().x, y + radius)], Stroke::new(1.0, HAIRLINE_STRONG));
+        painter.line_segment([pos2(rect.center().x, y - radius), pos2(rect.center().x, y + radius)], Stroke::new(1.0, pal().hairline_strong));
         let rail_radius = ui.spacing().slider_rail_height / 2.0;
         let rail = Rect::from_min_max(pos2(rect.left(), y - rail_radius), pos2(rect.right(), y + rail_radius));
-        painter.rect_filled(rail, corner, BASE);
-        painter.rect_stroke(rail, corner, Stroke::new(1.0, HAIRLINE), egui::StrokeKind::Outside);
-        painter.rect_filled(Rect::from_min_max(rail.min, pos2(x, rail.max.y)), corner, if muted { TEXT_FAINT } else { ACCENT });
+        painter.rect_filled(rail, corner, pal().base);
+        painter.rect_stroke(rail, corner, Stroke::new(1.0, pal().hairline), egui::StrokeKind::Outside);
+        painter.rect_filled(Rect::from_min_max(rail.min, pos2(x, rail.max.y)), corner, if muted { pal().text_faint } else { pal().accent });
         let lit = grab.is_some() || on_handle || response.has_focus();
-        let (fill, stroke, grow) = if lit { (TEXT, Stroke::new(1.5, ACCENT_BRIGHT), 1.0) } else { (TEXT, Stroke::new(1.0, BASE), 0.0) };
+        let (fill, stroke, grow) = if lit { (pal().text, Stroke::new(1.5, pal().accent_bright), 1.0) } else { (pal().text, Stroke::new(1.0, pal().base), 0.0) };
         painter.circle(pos2(x, y), radius + grow, fill, stroke);
     }
     *volume != old
@@ -4056,7 +4063,7 @@ fn outline_region(painter: &egui::Painter, canvas: Rect, inner: Rect) {
             painter.rect_filled(part, 0.0, shade);
         }
     }
-    painter.rect_stroke(inner, 0.0, Stroke::new(1.5, ACCENT_BRIGHT), egui::StrokeKind::Inside);
+    painter.rect_stroke(inner, 0.0, Stroke::new(1.5, pal().accent_bright), egui::StrokeKind::Inside);
 }
 
 /// Draws the webcam onto an RGBA screenshot where the recording would show it.
@@ -4081,12 +4088,12 @@ fn paste_camera(rgba: &mut [u8], width: u32, height: u32, frame: &CameraFrame, p
 fn settings_nav_item(ui: &mut egui::Ui, name: &str, selected: bool) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(130.0, 28.0), Sense::click());
     if selected {
-        ui.painter().rect_filled(rect, 2, SELECTED);
+        ui.painter().rect_filled(rect, 2, pal().selected);
         paint_row(ui, Rect::from_min_size(rect.min, vec2(3.0, rect.height())), true, false);
     } else if response.hovered() {
-        ui.painter().rect_filled(rect, 2, RAISED);
+        ui.painter().rect_filled(rect, 2, pal().raised);
     }
-    let color = if selected { TEXT } else { TEXT_SECONDARY };
+    let color = if selected { pal().text } else { pal().text_secondary };
     let galley = ui.painter().layout_no_wrap(name.to_owned(), egui::TextStyle::Button.resolve(ui.style()), color);
     ui.painter().galley(pos2(rect.left() + 12.0, rect.center().y - galley.size().y / 2.0), galley, color);
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, selected, name));
@@ -4096,7 +4103,7 @@ fn settings_nav_item(ui: &mut egui::Ui, name: &str, selected: bool) -> egui::Res
 /// A row of the Sources list that cannot be selected (an application's audio): it only answers
 /// right-clicks.
 fn list_row(ui: &mut egui::Ui, text: &str) -> egui::Response {
-    let response = select_row(ui, text, false, 26.0, TEXT);
+    let response = select_row(ui, text, false, 26.0, pal().text);
     response.on_hover_text(format!("{text}\n{}", tr!("Clic derecho para ver sus opciones", "Right-click for its options")))
 }
 
@@ -4112,9 +4119,9 @@ fn meter(ui: &mut egui::Ui, db: [f32; 2], peak_db: [f32; 2], muted: bool) {
     let painter = ui.painter();
     let x_of = |db: f32| rect.left() + width * ((db + 60.0) / 60.0).clamp(0.0, 1.0);
     let zones = if muted {
-        [(-60.0, -20.0, RAISED, TEXT_FAINT), (-20.0, -9.0, RAISED, TEXT_FAINT), (-9.0, 0.0, RAISED, TEXT_FAINT)]
+        [(-60.0, -20.0, pal().raised, pal().text_faint), (-20.0, -9.0, pal().raised, pal().text_faint), (-9.0, 0.0, pal().raised, pal().text_faint)]
     } else {
-        [(-60.0, -20.0, GREEN_DIM, GREEN), (-20.0, -9.0, AMBER_WASH, AMBER), (-9.0, 0.0, RED_WASH, RED)]
+        [(-60.0, -20.0, pal().green_dim, pal().green), (-20.0, -9.0, pal().amber_wash, pal().amber), (-9.0, 0.0, pal().red_wash, pal().red)]
     };
     for ch in 0..2 {
         let y0 = bars_top + ch as f32 * (bar_h + gap);
@@ -4131,29 +4138,29 @@ fn meter(ui: &mut egui::Ui, db: [f32; 2], peak_db: [f32; 2], muted: bool) {
         if !muted && peak_db[ch] > -60.0 {
             let px = x_of(peak_db[ch]).clamp(bar.left() + 1.0, bar.right() - 1.0);
             let peak_color = if peak_db[ch] >= -9.0 {
-                RED
+                pal().red
             } else if peak_db[ch] >= -20.0 {
-                AMBER
+                pal().amber
             } else {
-                GREEN
+                pal().green
             };
             painter.line_segment([pos2(px, bar.top()), pos2(px, bar.bottom())], Stroke::new(2.0, peak_color));
         }
     }
     // The zones' edges run through both bars and the scale; 0 dB is the brightest.
-    for (mark, color) in [(-20.0, HAIRLINE_STRONG), (-9.0, HAIRLINE_STRONG), (0.0, TEXT_SECONDARY)] {
+    for (mark, color) in [(-20.0, pal().hairline_strong), (-9.0, pal().hairline_strong), (0.0, pal().text_secondary)] {
         let x = x_of(mark) - if mark == 0.0 { 0.5 } else { 0.0 };
         painter.line_segment([pos2(x, bars_top - 1.0), pos2(x, bars_bottom + 3.0)], Stroke::new(1.0, color));
     }
     for tick in [-60, -50, -40, -30, -20, -10, 0] {
         let x = x_of(tick as f32);
-        painter.line_segment([pos2(x, bars_bottom + 1.0), pos2(x, bars_bottom + 3.0)], Stroke::new(1.0, TEXT_FAINT));
+        painter.line_segment([pos2(x, bars_bottom + 1.0), pos2(x, bars_bottom + 3.0)], Stroke::new(1.0, pal().text_faint));
         let align = match tick {
             -60 => Align2::LEFT_TOP,
             0 => Align2::RIGHT_TOP,
             _ => Align2::CENTER_TOP,
         };
-        painter.text(pos2(x, bars_bottom + 3.0), align, tick.to_string(), FontId::monospace(8.5), TEXT_SECONDARY);
+        painter.text(pos2(x, bars_bottom + 3.0), align, tick.to_string(), FontId::monospace(8.5), pal().text_secondary);
     }
 }
 
@@ -4196,9 +4203,9 @@ fn icon_button(ui: &mut egui::Ui, icon: Icon, size: f32, enabled: bool, checked:
     let button = Button::new("").min_size(vec2(size, size));
     let response = if checked { toned(ui, Tone::Primary, |ui| ui.add_enabled(enabled, button)) } else { ui.add_enabled(enabled, button) };
     let color = match (enabled, checked) {
-        (false, _) => TEXT_FAINT,
-        (true, true) => ON_FILL,
-        (true, false) => TEXT,
+        (false, _) => pal().text_faint,
+        (true, true) => pal().on_fill,
+        (true, false) => pal().text,
     };
     paint_icon(ui.painter(), icon, response.rect.center(), 6.0, color);
     response
@@ -4219,9 +4226,9 @@ fn status_dot(ui: &egui::Ui, button: &egui::Response, text: &str, color: Color32
 fn mute_button(ui: &mut egui::Ui, muted: bool) -> egui::Response {
     let button = Button::new("").min_size(vec2(28.0, 22.0)).corner_radius(CornerRadius::same(4));
     // Muted stays red whatever the pointer does: it is a state, not a hover.
-    let response = ui.add(if muted { button.fill(RED_WASH).stroke(Stroke::new(1.0, TALLY_RED_PRESSED)) } else { button });
+    let response = ui.add(if muted { button.fill(pal().red_wash).stroke(Stroke::new(1.0, pal().tally_red_pressed)) } else { button });
     let c = response.rect.center() - vec2(2.5, 0.0);
-    let color = if muted { RED } else { TEXT };
+    let color = if muted { pal().red } else { pal().text };
     let painter = ui.painter();
 
     // Rounded speaker base + tapered cone.
@@ -4260,9 +4267,9 @@ fn mute_button(ui: &mut egui::Ui, muted: bool) -> egui::Response {
 
 /// A timer and its icon in the status bar; `None` while nothing runs.
 fn status_icon(ui: &mut egui::Ui, icon: Icon, color: Option<Color32>, text: &str) {
-    ui.label(telemetry(text.to_owned(), if color.is_some() { TEXT } else { TEXT_FAINT }));
+    ui.label(telemetry(text.to_owned(), if color.is_some() { pal().text } else { pal().text_faint }));
     let (rect, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
-    paint_icon(ui.painter(), icon, rect.center(), 5.0, color.unwrap_or(TEXT_FAINT));
+    paint_icon(ui.painter(), icon, rect.center(), 5.0, color.unwrap_or(pal().text_faint));
 }
 
 /// The rate shown for a live stream: kb/s when data flows, otherwise a word, never a misleading `0 kb/s`.
@@ -4282,7 +4289,7 @@ fn telemetry(text: impl Into<String>, color: Color32) -> RichText {
 /// The dot between two figures of the status bar.
 fn separator_dot(ui: &mut egui::Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(3.0, 10.0), Sense::hover());
-    ui.painter().circle_filled(rect.center(), 1.2, TEXT_FAINT);
+    ui.painter().circle_filled(rect.center(), 1.2, pal().text_faint);
 }
 
 fn combo<T: Copy + PartialEq>(
@@ -4412,7 +4419,7 @@ fn hotkey_field(ui: &mut egui::Ui, row: usize, slot: &mut Option<String>, captur
         let buttons = button_width(ui, "×") + ui.spacing().item_spacing.x + button_width(ui, "+");
         let width = fit(ui, 220.0, buttons);
         let button = Button::new(RichText::new(text).monospace()).min_size(vec2(width, 24.0));
-        let button = if waiting { button.fill(ACCENT_WASH).stroke(Stroke::new(1.0, ACCENT)) } else { button.fill(RAISED) };
+        let button = if waiting { button.fill(pal().accent_wash).stroke(Stroke::new(1.0, pal().accent)) } else { button.fill(pal().raised) };
         if ui.add(button).clicked() {
             wait_for_key(ui, capturing, row);
         }
@@ -5466,7 +5473,7 @@ mod tests {
         chars.sort_unstable();
         chars.dedup();
         let ctx = egui::Context::default();
-        apply_theme(&ctx);
+        apply_theme(&ctx, crate::config::Theme::ModernDark);
         ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
         let missing: Vec<char> = ctx.fonts_mut(|fonts| {
             let font = egui::FontId::proportional(14.0);
@@ -5508,7 +5515,7 @@ mod tests {
                 let draft = if variant { other.clone() } else { Config::default() };
                 app.settings = Some(SettingsDialog { draft, page, capturing, show_stream_key: false, source: Some((1366, 768)) });
                 let ctx = egui::Context::default();
-                apply_theme(&ctx); // the spacing users see
+                apply_theme(&ctx, crate::config::Theme::ModernDark); // the spacing users see
                 let frame = eframe::Frame::_new_kittest();
                 let mut shapes = Vec::new();
                 // The first passes size the dialog.
@@ -5542,7 +5549,7 @@ mod tests {
             let mut app = test_app();
             app.config.migrate_to_scenes();
             let ctx = egui::Context::default();
-            apply_theme(&ctx);
+            apply_theme(&ctx, crate::config::Theme::ModernDark);
             let size = vec2(900.0, 620.0);
             let mut shapes = Vec::new();
             for _ in 0..3 {
