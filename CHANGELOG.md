@@ -6,6 +6,8 @@ All notable changes to LiVox are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-18
+
 ### Added
 
 - **Themes.** Settings › General has a Theme choice: Modern Dark (the new default), Modern Light,
@@ -176,7 +178,8 @@ First standalone release of **RustKam**, built on the MIT-licensed
   (`github.com/IbnkbarProject/RustKam`). An upstream Obs Lite release is never offered or
   installed.
 
-[Unreleased]: https://github.com/svnnath/LiVox/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/svnnath/LiVox/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/svnnath/LiVox/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/svnnath/LiVox/commits/v1.2.0
 [1.1.0]: https://github.com/IbnkbarProject/RustKam/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/IbnkbarProject/RustKam/compare/v1.0.0...v1.0.1
