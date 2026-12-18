@@ -1,0 +1,61 @@
+[package]
+name = "livox"
+version = "1.2.0"
+edition = "2024"
+rust-version = "1.95"
+description = "Lightweight native Rust screen recorder and livestream studio"
+license = "MIT"
+repository = "https://github.com/svnnath/LiVox"
+
+[dependencies]
+dirs = "7.0.0"
+eframe = { version = "0.38.0", default-features = false, features = ["clipboard", "glow", "default_fonts"] }
+# JPEG, WebP and BMP image layers (pure Rust: zune-jpeg, image-webp); PNG stays on `png`.
+image = { version = "0.25.10", default-features = false, features = ["bmp", "jpeg", "webp"] }
+nnnoiseless = { version = "0.5.2", default-features = false }
+png = "0.18.1"
+rfd = "0.18.0"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.157"
+
+[target.'cfg(windows)'.dependencies]
+global-hotkey = "0.10.0"
+# TikTok login: the DevTools protocol connection to the Edge window (ws:// only).
+tungstenite = "0.30"
+# Already used by windows-capture; named here to drive its capture on a thread of our own.
+parking_lot = "0.12.5"
+raw-window-handle = "0.6.2"
+schannel = "0.1"
+tray-icon = { version = "0.28.0", default-features = false }
+wasapi = "0.28.0"
+windows = { version = "0.62.2", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D_Fxc", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dwm", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_Media_MediaFoundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Ole", "Win32_System_ProcessStatus", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_Variant", "Win32_UI_Input", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Storage_Streams", "System", "Win32_System_WinRT", "Web_Http", "Web_Http_Headers"] }
+windows-capture = "2.0.1"
+windows-future = "0.3.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# The desktop portals (D-Bus), driven with pollster.
+ashpd = { version = "0.14.0", default-features = false, features = ["async-io", "camera", "documents", "global_shortcuts", "notification", "open_uri", "screencast"] }
+eframe = { version = "0.38.0", default-features = false, features = ["clipboard", "glow", "default_fonts", "wayland", "x11"] }
+futures-util = { version = "0.3.34", default-features = false }
+gstreamer = "0.25.4"
+gstreamer-app = "0.25.2"
+gstreamer-video = "0.25.4"
+libc = "0.2"
+pollster = "0.4.0"
+# StatusNotifierItem over D-Bus, without GTK.
+tray-icon = { version = "0.28.0", default-features = false, features = ["ksni"] }
+
+[lints.rust]
+# Set by cargo-fuzz for the fuzz target in fuzz/, which builds src/mp4.rs.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
+
+[build-dependencies]
+png = "0.18.1"
+winresource = "0.1.34"

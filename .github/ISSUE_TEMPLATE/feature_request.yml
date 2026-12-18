@@ -1,0 +1,24 @@
+name: Feature request
+description: Suggest something LiVox could do.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        LiVox aims to stay light: describe the problem first, and check CONTRIBUTING.md before starting a large pull request.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would you use it for
+      description: The problem or the situation, more than the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How it could work
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Other programs that do it, screenshots...

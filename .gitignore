@@ -1,0 +1,22 @@
+/target
+/THIRD-PARTY-LICENSES.html
+/vendor
+/.flatpak-builder
+/build-flatpak
+/flatpak-repo
+*.flatpak
+
+# Local tooling and scratch files
+/.impeccable/
+*.bak
+*.tmp
+*.orig
+*.swp
+# Local settings of a portable copy, and files LiVox keeps next to them
+/settings.json
+/settings.json.bad
+/settings.*.new
+/instance.lock
+/profiles/
+/fonts/
+/tiktok-categories.json

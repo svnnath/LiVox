@@ -1,0 +1,123 @@
+<!--
+  Per-user installer for livox: no administrator rights needed. Installs to
+  %LOCALAPPDATA%\Programs\livox with a Start menu shortcut and, if chosen, a desktop one.
+
+  Build (or use installer/build.ps1):
+    wix build installer/livox.wxs -arch x64 -ext WixToolset.UI.wixext
+      -d Version=X.Y.Z -d BinDir=<folder with livox.exe, LICENSE, THIRD-PARTY-LICENSES.html>
+      -d Icon=<icon.ico written by build.rs, in target/release/build/livox-*/out>
+      -o livox-X.Y.Z-windows-x64.msi
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <!-- Never change the UpgradeCode: it is how a new version finds and replaces the old one.
+       It differs from RustKam's and Obs Lite's on purpose, so installing LiVox never removes either. -->
+  <Package Name="LiVox" Manufacturer="svnnath" Version="$(var.Version)" Language="1033"
+           UpgradeCode="2929C981-0D6F-431E-84E9-AAD31D89E484" Scope="perUser">
+    <SummaryInformation Description="LiVox $(var.Version) installer" />
+    <!-- Same-version upgrades too: a rebuilt package of one version replaces the other instead of
+         being installed next to it. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of LiVox is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="LiVox.ico" SourceFile="$(var.Icon)" />
+    <Property Id="ARPPRODUCTICON" Value="LiVox.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/svnnath/LiVox" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" />
+
+    <!-- Off by default; an upgrade keeps the previous choice. -->
+    <Property Id="DESKTOPSHORTCUT">
+      <RegistrySearch Root="HKCU" Key="Software\livox\Installer" Name="DesktopShortcut" Type="raw" />
+    </Property>
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="UserPrograms" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="livox" />
+      </Directory>
+    </StandardDirectory>
+
+    <!-- Files in the user profile need a registry key path (ICE38) and folder clean-up (ICE64). -->
+    <Component Id="App" Directory="INSTALLFOLDER" Guid="F6D8AFCB-476B-4984-9C89-5B58704E1F71">
+      <File Id="LiVoxExe" Source="$(var.BinDir)\livox.exe" />
+      <File Source="$(var.BinDir)\LICENSE" Name="LICENSE.txt" />
+      <File Source="$(var.BinDir)\THIRD-PARTY-LICENSES.html" />
+      <RegistryValue Root="HKCU" Key="Software\livox\Installer" Name="App" Type="integer" Value="1" KeyPath="yes" />
+      <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
+      <RemoveFolder Id="RemoveUserPrograms" Directory="UserPrograms" On="uninstall" />
+      <!-- Written by the app the first time it shows a notification (see win/sys.rs). -->
+      <RemoveRegistryKey Root="HKCU" Key="Software\Classes\AppUserModelId\io.github.svnnath.LiVox" Action="removeOnUninstall" />
+    </Component>
+
+    <Component Id="StartMenuShortcut" Directory="ProgramMenuFolder">
+      <Shortcut Id="StartMenu" Name="LiVox" Description="Screen recorder and livestream studio"
+                Target="[#LiVoxExe]" WorkingDirectory="INSTALLFOLDER" />
+      <RegistryValue Root="HKCU" Key="Software\livox\Installer" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
+    <Component Id="DesktopShortcut" Directory="DesktopFolder" Condition="DESKTOPSHORTCUT = &quot;1&quot;">
+      <Shortcut Id="Desktop" Name="LiVox" Description="Screen recorder and livestream studio"
+                Target="[#LiVoxExe]" WorkingDirectory="INSTALLFOLDER" />
+      <RegistryValue Root="HKCU" Key="Software\livox\Installer" Name="DesktopShortcut" Type="string" Value="1" KeyPath="yes" />
+    </Component>
+
+    <Feature Id="Main">
+      <ComponentRef Id="App" />
+      <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="DesktopShortcut" />
+    </Feature>
+
+    <UIRef Id="LiVoxUI" />
+  </Package>
+
+  <!-- Welcome, shortcuts, ready, progress, finish. No licence page (MIT, shipped as LICENSE.txt)
+       and no folder choice: the per-user Programs folder needs no administrator rights. -->
+  <Fragment>
+    <UI Id="LiVoxUI">
+      <TextStyle Id="WixUI_Font_Normal" FaceName="Tahoma" Size="8" />
+      <TextStyle Id="WixUI_Font_Bigger" FaceName="Tahoma" Size="12" />
+      <TextStyle Id="WixUI_Font_Title" FaceName="Tahoma" Size="9" Bold="yes" />
+      <Property Id="DefaultUIFont" Value="WixUI_Font_Normal" />
+
+      <DialogRef Id="ErrorDlg" />
+      <DialogRef Id="FatalError" />
+      <DialogRef Id="FilesInUse" />
+      <DialogRef Id="MsiRMFilesInUse" />
+      <DialogRef Id="PrepareDlg" />
+      <DialogRef Id="ProgressDlg" />
+      <DialogRef Id="ResumeDlg" />
+      <DialogRef Id="UserExit" />
+
+      <Dialog Id="ShortcutsDlg" Width="370" Height="270" Title="!(loc.WelcomeDlg_Title)">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="!(loc.InstallDirDlgBannerBitmap)" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="200" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Shortcuts" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="Choose where to add shortcuts to LiVox." />
+        <Control Id="StartMenu" Type="Text" X="20" Y="60" Width="330" Height="15" NoPrefix="yes" Text="A shortcut is always added to the Start menu." />
+        <Control Id="Desktop" Type="CheckBox" X="20" Y="80" Width="330" Height="17" Property="DESKTOPSHORTCUT" CheckBoxValue="1" Text="Create a shortcut on the &amp;desktop" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)" />
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)" />
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+
+      <Publish Dialog="ExitDialog" Control="Finish" Event="EndDialog" Value="Return" Order="999" />
+
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="ShortcutsDlg" Condition="NOT Installed" />
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Condition="Installed AND PATCH" />
+      <Publish Dialog="ShortcutsDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" />
+      <Publish Dialog="ShortcutsDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" />
+
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="ShortcutsDlg" Order="1" Condition="NOT Installed" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="MaintenanceTypeDlg" Order="2" Condition="Installed AND NOT PATCH" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="2" Condition="Installed AND PATCH" />
+
+      <Publish Dialog="MaintenanceWelcomeDlg" Control="Next" Event="NewDialog" Value="MaintenanceTypeDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="RepairButton" Event="NewDialog" Value="VerifyReadyDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="RemoveButton" Event="NewDialog" Value="VerifyReadyDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="Back" Event="NewDialog" Value="MaintenanceWelcomeDlg" />
+    </UI>
+    <UIRef Id="WixUI_Common" />
+  </Fragment>
+</Wix>

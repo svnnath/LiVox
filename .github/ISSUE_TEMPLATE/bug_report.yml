@@ -1,0 +1,53 @@
+name: Bug report
+description: Something does not work as it should.
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: LiVox version
+      description: The version you downloaded (it is in the file name and in Windows' Installed apps). Please check that the latest release still has the problem.
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How it was installed
+      options:
+        - Windows installer (MSI)
+        - Windows portable zip
+        - Built from source
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: Windows version and the graphics card(s).
+      placeholder: "Windows 11 24H2, Intel UHD + NVIDIA RTX 4060"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you expected, and what happened instead. Messages in the status bar help.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The source (Display Capture, Window Capture...), the settings that differ from the defaults, and what you did.
+      placeholder: |
+        1. Add Display Capture of the second screen
+        2. Start Recording
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Screenshots, a short sample recording, or whether an older version worked.
