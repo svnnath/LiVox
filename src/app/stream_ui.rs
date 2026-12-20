@@ -556,7 +556,7 @@ pub(super) fn multistream_settings(ui: &mut egui::Ui, stream: &mut StreamConfig,
                 let mut selected = target.service;
                 combo(ui, &format!("extra service {n}"), &mut selected, &services, |s| s.label().into(), 190.0);
                 if selected != target.service {
-                    target.service = selected;
+                    target.switch_service(selected);
                     target.server = selected.default_server().unwrap_or("").to_owned();
                 }
                 if ui.button("×").on_hover_text(tr!("Quitar destino", "Remove target")).clicked() {

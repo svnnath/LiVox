@@ -413,6 +413,42 @@ pub const MAX_EXTRA_TARGETS: usize = 3;
 /// The stream delay's range, in seconds.
 pub const DELAY_RANGE: std::ops::RangeInclusive<u32> = 1..=300;
 
+/// Which canvas a stream target is sent: the main one, or the second 9:16 canvas.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum TargetCanvas {
+    #[default]
+    Main,
+    Vertical,
+}
+
+impl TargetCanvas {
+    #[allow(dead_code)] // the Stream page lists them (a later task)
+    pub const ALL: [Self; 2] = [Self::Main, Self::Vertical];
+}
+
+/// The second, 9:16 canvas streamed alongside the main one.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VerticalOutput {
+    pub size: CanvasMode,
+    pub layout: VerticalLayout,
+    pub bitrate_kbps: u32,
+}
+
+impl Default for VerticalOutput {
+    fn default() -> Self {
+        Self { size: CanvasMode::Vertical1080, layout: VerticalLayout::FitBlur, bitrate_kbps: 6000 }
+    }
+}
+
+/// The preview's tab: the main canvas or the vertical one.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum PreviewTab {
+    #[default]
+    Landscape,
+    Vertical,
+}
+
 /// Another server the stream is sent to at the same time (multistreaming): the same encoded
 /// packets, each target with its own connection, failing on its own.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -426,15 +462,25 @@ pub struct ExtraStreamTarget {
     pub server: String,
     /// A secret: encrypted in the file, left out of exported settings.
     pub key: String,
+    pub canvas: TargetCanvas,
 }
 
 impl Default for ExtraStreamTarget {
     fn default() -> Self {
-        Self { id: 0, name: String::new(), enabled: true, service: StreamService::Custom, server: String::new(), key: String::new() }
+        Self { id: 0, name: String::new(), enabled: true, service: StreamService::Custom, server: String::new(), key: String::new(), canvas: TargetCanvas::Main }
     }
 }
 
 impl ExtraStreamTarget {
+    /// Changes the service; TikTok LIVE is vertical, so it sends the vertical canvas (a choice
+    /// is never undone by another service).
+    pub fn switch_service(&mut self, next: StreamService) {
+        self.service = next;
+        if next == StreamService::TikTokLive {
+            self.canvas = TargetCanvas::Vertical;
+        }
+    }
+
     pub fn effective_server(&self) -> String {
         let s = self.server.trim();
         if !s.is_empty() {
@@ -494,6 +540,8 @@ pub struct StreamConfig {
     /// Other servers streamed to at the same time (at most `MAX_EXTRA_TARGETS`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extra_targets: Vec<ExtraStreamTarget>,
+    /// The canvas the main target is sent.
+    pub canvas: TargetCanvas,
     /// Hold the stream `delay_secs` behind what happens (anti stream-sniping).
     pub delay_enabled: bool,
     pub delay_secs: u32,
@@ -518,6 +566,7 @@ impl Default for StreamConfig {
             tiktok_browser: crate::tiktok::LoginBrowser::Auto,
             profiles: BTreeMap::new(),
             extra_targets: Vec::new(),
+            canvas: TargetCanvas::Main,
             delay_enabled: false,
             delay_secs: 15,
         }
@@ -541,6 +590,9 @@ impl StreamConfig {
             self.profiles.remove(self.service.storage_key());
         }
         self.service = next;
+        if next == StreamService::TikTokLive {
+            self.canvas = TargetCanvas::Vertical;
+        }
         if let Some(saved) = self.profiles.get(next.storage_key()) {
             self.server = if saved.server.trim().is_empty() {
                 next.default_server().unwrap_or("").to_owned()
@@ -1214,6 +1266,10 @@ pub struct Config {
     pub canvas: CanvasMode,
     /// How a landscape screen goes onto a vertical canvas.
     pub vertical_layout: VerticalLayout,
+    /// The second 9:16 canvas streamed alongside the main one.
+    pub vertical_output: VerticalOutput,
+    /// The preview's tab.
+    pub preview_tab: PreviewTab,
     /// The scenes were made at this start from settings from before them: a source never chosen
     /// is the first screen, as it was then.
     #[serde(skip)]
@@ -1294,6 +1350,8 @@ impl Default for Config {
             transition: TransitionKind::default(),
             canvas: CanvasMode::default(),
             vertical_layout: VerticalLayout::default(),
+            vertical_output: VerticalOutput::default(),
+            preview_tab: PreviewTab::default(),
             scenes_migrated: false,
             secrets_lost: false,
             secrets_in_plain_text: false,
@@ -1598,6 +1656,12 @@ impl Config {
         &mut self.scenes[n]
     }
 
+    /// The second canvas's size; none when the main canvas is already vertical.
+    #[allow(dead_code)] // used by the vertical output (a later task)
+    pub fn vertical_size(&self) -> Option<(u32, u32)> {
+        if self.canvas.is_vertical() { None } else { self.vertical_output.size.size() }
+    }
+
     /// Settings edited by hand brought within limits: a replay buffer of a day would fill
     /// the memory, and a relative folder would put recordings wherever livox was started from.
     fn within_range(mut self) -> Self {
@@ -1614,6 +1678,10 @@ impl Config {
         };
         self.stream.keyframe_interval_secs = self.stream.keyframe_interval_secs.clamp(1, 4);
         self.stream.within_range();
+        self.vertical_output.bitrate_kbps = self.vertical_output.bitrate_kbps.clamp(1000, 20_000);
+        if !self.vertical_output.size.is_vertical() {
+            self.vertical_output.size = CanvasMode::Vertical1080;
+        }
         self.fps = self.fps.clamp(1, 240);
         self.resolution = self.resolution.clamped();
         self.split_mode = self.split_mode.clamped();
@@ -1800,6 +1868,37 @@ fn try_lock(path: &Path) -> Option<File> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn older_settings_send_every_target_the_main_canvas() {
+        let c = Config::parse(r#"{"stream":{"extra_targets":[{"id":1,"name":"YT"}]}}"#).unwrap();
+        assert_eq!((c.stream.canvas, c.stream.extra_targets[0].canvas), (TargetCanvas::Main, TargetCanvas::Main));
+        assert_eq!(c.preview_tab, PreviewTab::Landscape);
+        assert_eq!((c.vertical_output.size, c.vertical_output.layout, c.vertical_output.bitrate_kbps), (CanvasMode::Vertical1080, VerticalLayout::FitBlur, 6000));
+    }
+
+    #[test]
+    fn a_tiktok_target_is_sent_the_vertical_canvas() {
+        let mut c = Config::default();
+        c.stream.switch_service(StreamService::TikTokLive);
+        assert_eq!(c.stream.canvas, TargetCanvas::Vertical);
+        let mut extra = ExtraStreamTarget::default();
+        extra.switch_service(StreamService::TikTokLive);
+        assert_eq!(extra.canvas, TargetCanvas::Vertical);
+        extra.switch_service(StreamService::YouTubeRtmps);
+        assert_eq!(extra.canvas, TargetCanvas::Vertical, "a choice is not undone by another service");
+    }
+
+    #[test]
+    fn the_vertical_output_is_kept_in_range_and_absent_on_a_vertical_main_canvas() {
+        let mut c = Config::default();
+        c.vertical_output.bitrate_kbps = 50;
+        c.vertical_output.size = CanvasMode::Landscape;
+        let c = c.within_range();
+        assert_eq!((c.vertical_output.bitrate_kbps, c.vertical_output.size), (1000, CanvasMode::Vertical1080));
+        assert_eq!(c.vertical_size(), Some((1080, 1920)));
+        assert_eq!(Config { canvas: CanvasMode::Vertical720, ..c }.vertical_size(), None);
+    }
 
     #[test]
     fn another_instance_does_not_lose_the_recording_to_repair() {
