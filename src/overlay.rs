@@ -458,9 +458,12 @@ pub fn draw_text(_text: &str, _look: &TextLook) -> Result<Bitmap, String> {
 /// The pictures of the image and text layers, kept while what they show stays the same.
 #[derive(Default)]
 pub struct OverlayCache {
-    entries: HashMap<u64, Entry>,
+    /// By item id and canvas height (0 for images, which do not depend on it).
+    entries: HashMap<(u64, u32), Entry>,
     files: HashMap<PathBuf, TextFile>,
 }
+
+type MakeBitmap = Box<dyn FnOnce() -> Result<Bitmap, String>>;
 
 struct Entry {
     /// What the picture was made from.
@@ -487,10 +490,10 @@ impl OverlayCache {
     /// The picture of an image or text item on a canvas `canvas_height` pixels high, made now if
     /// what it shows changed.
     pub fn bitmap(&mut self, item: &SceneItem, canvas_height: u32) -> Option<Arc<Bitmap>> {
-        let (key, make): (String, Box<dyn FnOnce() -> Result<Bitmap, String>>) = match &item.kind {
+        let (slot, key, make): (u32, String, MakeBitmap) = match &item.kind {
             LayerKind::Image(image) => {
                 let path = image.path.clone();
-                (format!("image:{}", path.display()), Box::new(move || load_image(&path)))
+                (0, format!("image:{}", path.display()), Box::new(move || load_image(&path)))
             }
             LayerKind::Text(text) => {
                 let look = TextLook::of(text, canvas_height);
@@ -508,34 +511,35 @@ impl OverlayCache {
                 // With the fonts' generation: a font arriving (downloaded, imported) or leaving
                 // changes how the same name draws.
                 let key = format!("text:{look:?}:{content:?}:{}", crate::fonts::generation());
-                (key, Box::new(move || draw_text(&content?, &look)))
+                (canvas_height, key, Box::new(move || draw_text(&content?, &look)))
             }
             _ => return None,
         };
-        let entry = self.entries.get(&item.id);
+        let at = (item.id, slot);
+        let entry = self.entries.get(&at);
         if entry.is_none_or(|e| e.key != key) {
             let (bitmap, error) = match make() {
                 Ok(b) => (Some(Arc::new(b)), None),
                 Err(e) => (None, Some(e)),
             };
-            self.entries.insert(item.id, Entry { key, bitmap, error });
+            self.entries.insert(at, Entry { key, bitmap, error });
         }
-        self.entries.get(&item.id).and_then(|e| e.bitmap.clone())
+        self.entries.get(&at).and_then(|e| e.bitmap.clone())
     }
 
-    /// Why an item has no picture, if it has none.
+    /// Why an item has no picture, if it has none (the error of any canvas height of it).
     pub fn error(&self, id: u64) -> Option<&str> {
-        self.entries.get(&id).and_then(|e| e.error.as_deref())
+        self.entries.iter().find(|((i, _), e)| *i == id && e.error.is_some()).and_then(|(_, e)| e.error.as_deref())
     }
 
     /// Forgets the pictures of items no longer in any scene.
     pub fn retain(&mut self, ids: &std::collections::HashSet<u64>) {
-        self.entries.retain(|id, _| ids.contains(id));
+        self.entries.retain(|(id, _), _| ids.contains(id));
     }
 
     /// Makes an image's picture again at its next use (the file was chosen again).
     pub fn forget(&mut self, id: u64) {
-        self.entries.remove(&id);
+        self.entries.retain(|(i, _), _| *i != id);
     }
 }
 
@@ -847,5 +851,27 @@ mod tests {
         let missing = SceneItem { id: 10, kind: LayerKind::Image(crate::scene::ImageItem { path: "no such file.png".into() }), ..item };
         assert!(cache.bitmap(&missing, 720).is_none());
         assert!(cache.error(10).is_some());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_text_is_kept_for_each_canvas_height() {
+        let mut cache = OverlayCache::default();
+        let item = SceneItem {
+            id: 9,
+            name: String::new(),
+            visible: true,
+            locked: false,
+            transform: Default::default(),
+            kind: LayerKind::Text(TextItem { source: TextSource::Static("Live".into()), ..TextItem::default() }),
+        };
+        let landscape = cache.bitmap(&item, 1080).unwrap();
+        let vertical = cache.bitmap(&item, 1920).unwrap();
+        assert!(!Arc::ptr_eq(&landscape, &vertical) && vertical.height > landscape.height);
+        assert!(Arc::ptr_eq(&landscape, &cache.bitmap(&item, 1080).unwrap()), "alternating heights redraws nothing");
+        assert!(Arc::ptr_eq(&vertical, &cache.bitmap(&item, 1920).unwrap()));
+        cache.forget(9);
+        assert!(!Arc::ptr_eq(&landscape, &cache.bitmap(&item, 1080).unwrap()), "forgotten");
+        assert!(!Arc::ptr_eq(&vertical, &cache.bitmap(&item, 1920).unwrap()), "forgotten");
     }
 }
