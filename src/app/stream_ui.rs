@@ -49,10 +49,22 @@ pub(super) struct StreamUi {
     pub vertical_starting: bool,
 }
 
-/// The canvas a target is sent: the one it asks for, unless the main canvas is vertical
-/// (Settings › Video › Canvas): then there is no other.
-pub(super) fn route(main_vertical: bool, canvas: TargetCanvas) -> TargetCanvas {
-    if main_vertical { TargetCanvas::Main } else { canvas }
+/// The canvas a target is sent: the one it asks for, unless there is only the main canvas
+/// (`second_canvas`).
+pub(super) fn route(one_canvas: bool, canvas: TargetCanvas) -> TargetCanvas {
+    if one_canvas { TargetCanvas::Main } else { canvas }
+}
+
+/// The size of the vertical canvas drawn beside the main one: the settings' (`vertical`, none
+/// with the main canvas vertical), on Windows only, whose compositor draws it (the Linux
+/// recording has one canvas).
+pub(super) fn second_canvas(windows: bool, vertical: Option<(u32, u32)>) -> Option<(u32, u32)> {
+    vertical.filter(|_| windows)
+}
+
+/// Whether some of the targets asking for `canvases` is sent the main canvas (`route`).
+pub(super) fn sends_main(one_canvas: bool, canvases: &[TargetCanvas]) -> bool {
+    canvases.iter().any(|&canvas| route(one_canvas, canvas) == TargetCanvas::Main)
 }
 
 /// What starting some of a live's targets comes to.
@@ -78,8 +90,8 @@ impl TargetStart {
 /// the vertical canvas, its encoder is started first (`start`, `Ok` too if it runs already), and
 /// if it cannot, those targets do not start while the others do. While the vertical canvas waits
 /// for the source's first picture (`canvas_pending`), the vertical targets wait.
-pub(super) fn start_targets(main_vertical: bool, canvas_pending: bool, targets: &[(u64, TargetCanvas)], start: impl FnOnce() -> Result<(), String>) -> TargetStart {
-    let routed: Vec<(u64, TargetCanvas)> = targets.iter().map(|&(id, canvas)| (id, route(main_vertical, canvas))).collect();
+pub(super) fn start_targets(one_canvas: bool, canvas_pending: bool, targets: &[(u64, TargetCanvas)], start: impl FnOnce() -> Result<(), String>) -> TargetStart {
+    let routed: Vec<(u64, TargetCanvas)> = targets.iter().map(|&(id, canvas)| (id, route(one_canvas, canvas))).collect();
     let vertical: Vec<u64> = routed.iter().filter(|(_, c)| *c == TargetCanvas::Vertical).map(|(id, _)| *id).collect();
     let landscape = || routed.iter().copied().filter(|(_, c)| *c == TargetCanvas::Main).collect();
     if vertical.is_empty() {
@@ -132,12 +144,13 @@ fn stream_outputs(session: &Session) -> Vec<Arc<Mutex<Outputs>>> {
     std::iter::once(session.shared.outputs.clone()).chain(session.vertical_outputs()).collect()
 }
 
-/// Feeds target `id` the stream of `canvas`.
-fn feed(session: &Session, canvas: TargetCanvas, id: u64, sink: StreamSink) -> Result<(), String> {
+/// Feeds target `id` the stream of `canvas`, held `delay` seconds behind as the others (set
+/// again for a target joining outputs that feed none: it went with the last one).
+fn feed(session: &Session, canvas: TargetCanvas, id: u64, sink: StreamSink, delay: Option<u32>) -> Result<(), String> {
     let Some(outputs) = outputs_for(session, canvas) else {
         return Err(vertical_error(tr!("el codificador vertical no está en marcha", "the vertical encoder is not running")));
     };
-    if outputs.lock().unwrap().add_stream(id, sink) { Ok(()) } else { Err(not_streamable()) }
+    if outputs.lock().unwrap().join_stream(id, sink, delay) { Ok(()) } else { Err(not_streamable()) }
 }
 
 /// "Vertical output: …".
@@ -217,6 +230,17 @@ struct TargetRow {
 }
 
 impl App {
+    /// The size of the vertical canvas beside the main one (`second_canvas`); none when there is
+    /// only the main one.
+    pub(super) fn second_canvas_size(&self) -> Option<(u32, u32)> {
+        second_canvas(cfg!(windows), self.config.vertical_size())
+    }
+
+    /// Whether there is only the main canvas: every target is sent it.
+    pub(super) fn one_canvas(&self) -> bool {
+        self.second_canvas_size().is_none()
+    }
+
     /// The canvas each of the live's targets `ids` asks for (the main one is `PRIMARY`); one no
     /// longer in the settings is left out.
     fn target_canvases(&self, ids: &[u64]) -> Vec<(u64, TargetCanvas)> {
@@ -285,15 +309,15 @@ impl App {
     /// others go on. While the vertical canvas waits for the source's first picture they connect,
     /// and are fed once it is there (`release_vertical_held`).
     pub(super) fn launch_targets(&mut self, ctx: &egui::Context, ids: &[u64]) {
-        let main_vertical = self.config.canvas.is_vertical();
+        let one_canvas = self.one_canvas();
         let targets = self.target_canvases(ids);
-        if targets.iter().any(|&(_, canvas)| route(main_vertical, canvas) == TargetCanvas::Vertical) {
+        if targets.iter().any(|&(_, canvas)| route(one_canvas, canvas) == TargetCanvas::Vertical) {
             // Its canvas is made (or kept) before its encoder starts.
             self.stream_ui.vertical_starting = true;
             self.sync_vertical(None);
         }
         let pending = self.active_session().map(Session::vertical_canvas_pending);
-        let plan = pending.map(|pending| start_targets(main_vertical, pending, &targets, || self.start_vertical()));
+        let plan = pending.map(|pending| start_targets(one_canvas, pending, &targets, || self.start_vertical()));
         self.stream_ui.vertical_starting = false;
         let Some(plan) = plan else { return };
         if plan.vertical_started() {
@@ -335,7 +359,7 @@ impl App {
         let held = std::mem::take(&mut self.stream_ui.vertical_held);
         let targets: Vec<(u64, TargetCanvas)> = held.iter().map(|(id, _)| (*id, TargetCanvas::Vertical)).collect();
         self.stream_ui.vertical_starting = true;
-        let plan = start_targets(self.config.canvas.is_vertical(), false, &targets, || self.start_vertical());
+        let plan = start_targets(self.one_canvas(), false, &targets, || self.start_vertical());
         self.stream_ui.vertical_starting = false;
         if plan.vertical_started() {
             self.vertical_went_live();
@@ -409,8 +433,9 @@ impl App {
 
     /// Feeds target `id` the stream of `canvas`; it fails if it cannot be.
     fn place_target(&mut self, id: u64, canvas: TargetCanvas, sink: StreamSink) {
+        let delay = self.config.stream.delay();
         let RecState::Active { session, extras, .. } = &mut self.rec else { return };
-        if let Err(e) = feed(session, canvas, id, sink) {
+        if let Err(e) = feed(session, canvas, id, sink, delay) {
             return self.fail_target(id, e);
         }
         match id {
@@ -1014,6 +1039,27 @@ mod tests {
         assert_eq!(route(false, TargetCanvas::Vertical), TargetCanvas::Vertical);
         assert_eq!(route(false, TargetCanvas::Main), TargetCanvas::Main);
         assert_eq!(route(true, TargetCanvas::Main), TargetCanvas::Main);
+    }
+
+    #[test]
+    fn linux_has_no_second_canvas() {
+        // A TikTok target (set to Vertical) on Linux, with the landscape main canvas: no vertical
+        // canvas there, so it is sent the main one, as before.
+        assert_eq!(second_canvas(false, Some((1080, 1920))), None);
+        assert_eq!(second_canvas(true, Some((1080, 1920))), Some((1080, 1920)));
+        assert_eq!(second_canvas(true, None), None, "the main canvas is vertical");
+        let one_canvas = second_canvas(false, Some((1080, 1920))).is_none();
+        assert_eq!(route(one_canvas, TargetCanvas::Vertical), TargetCanvas::Main);
+    }
+
+    #[test]
+    fn only_a_target_sent_the_main_canvas_checks_the_running_encoder() {
+        // A live of vertical targets only is sent the vertical encoder, always H.264 for it: what
+        // the main encoder runs with (HEVC, VBR) does not hold it up.
+        assert!(!sends_main(false, &[TargetCanvas::Vertical, TargetCanvas::Vertical]));
+        assert!(sends_main(false, &[TargetCanvas::Vertical, TargetCanvas::Main]));
+        assert!(sends_main(true, &[TargetCanvas::Vertical]), "one canvas: the vertical target is sent the main one");
+        assert!(!sends_main(false, &[]));
     }
 
     #[cfg(windows)]

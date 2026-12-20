@@ -34,7 +34,7 @@ use crate::audio::{self, Device, Input, InputKind, METER_FLOOR, Mixer};
 use crate::camera::{self, Camera, CameraConfig, CameraDevice, CameraFrame, PixelRect, Place};
 use crate::capture::{self, EncodingProfile, RecordConfig, Session, SessionOptions, Source, SourceId, VideoChoice};
 use crate::platform::encoder::{Encoder, PendingFile};
-use crate::config::{Config, HOTKEY_ACTIONS, Hotkeys, MAX_VOLUME, PreviewTab, Quality, RateControl, Region, Resolution, SECONDS_MOVE_UP, StreamConfig, StreamService, VideoCodec, WindowPlace};
+use crate::config::{Config, HOTKEY_ACTIONS, Hotkeys, MAX_VOLUME, PreviewTab, Quality, RateControl, Region, Resolution, SECONDS_MOVE_UP, StreamConfig, StreamService, TargetCanvas, VideoCodec, WindowPlace};
 use crate::hotkeys::{self, Binding, GlobalHotkeys};
 use crate::i18n::{self, Language, tr};
 use crate::rtmp::{StreamClient, StreamConnectionState, StreamHealth, StreamMeta, parse_rtmp_url};
@@ -1205,8 +1205,13 @@ impl App {
             return;
         }
         // A recording or replay buffer running with its own settings (VBR at 24 Mbps, say) would
-        // be sent to the server as it is: never silently.
-        if let Some(conflict) = self.active_stream_conflict() {
+        // be sent to the server as it is: never silently. Only a target sent the main canvas is:
+        // the vertical encoder is made for the stream (H.264, its bitrate).
+        let canvases: Vec<TargetCanvas> =
+            std::iter::once(self.config.stream.canvas).chain(self.config.stream.extra_targets.iter().filter(|t| t.enabled).map(|t| t.canvas)).collect();
+        if stream_ui::sends_main(self.one_canvas(), &canvases)
+            && let Some(conflict) = self.active_stream_conflict()
+        {
             return self.ask(ctx, Confirm::StreamConflict(conflict));
         }
         if !self.start_session(ctx, true) {
@@ -2616,7 +2621,7 @@ impl App {
 
     fn preview_area(&mut self, ui: &mut egui::Ui) {
         // The vertical canvas's tab is Windows' only: the Linux recording draws no layers.
-        if cfg!(windows) && self.config.vertical_size().is_some() {
+        if self.second_canvas_size().is_some() {
             self.preview_tabs(ui);
         }
         let vertical = cfg!(windows) && self.vertical_shown();
@@ -2646,7 +2651,7 @@ impl App {
             (source, stretch)
         };
         // The Vertical tab shows the 9:16 canvas, centered on the bezel.
-        let (source, stretch) = if vertical { (self.config.vertical_size(), false) } else { (source, stretch) };
+        let (source, stretch) = if vertical { (self.vertical_canvas(), false) } else { (source, stretch) };
         let preview_source = if stretch {
             source.map(|s| crate::config::canvas_size(true, s))
         } else {

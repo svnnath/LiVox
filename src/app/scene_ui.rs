@@ -268,7 +268,7 @@ impl App {
     /// (or about to be).
     pub(super) fn vertical_wanted(&self) -> bool {
         let streamed = self.vertical_streamed() || self.stream_ui.vertical_starting;
-        self.config.vertical_size().is_some() && (self.config.preview_tab == PreviewTab::Vertical || streamed)
+        self.second_canvas_size().is_some() && (self.config.preview_tab == PreviewTab::Vertical || streamed)
     }
 
     /// Whether stream targets are sent the vertical canvas, or wait for it.
@@ -279,7 +279,7 @@ impl App {
     /// The vertical canvas's size: the settings' (none with the main canvas vertical), except
     /// that one streamed keeps its size until the stream stops (a new one applies then).
     pub(super) fn vertical_canvas(&self) -> Option<(u32, u32)> {
-        let size = self.config.vertical_size()?;
+        let size = self.second_canvas_size()?;
         Some(match &self.scene_ui.pushed_vertical {
             Some(pushed) if self.vertical_streamed() => pushed.canvas,
             _ => size,
@@ -289,7 +289,7 @@ impl App {
     /// Whether the preview shows the vertical canvas: the Vertical tab, except while a region is
     /// picked (on the landscape picture).
     pub(super) fn vertical_shown(&self) -> bool {
-        self.config.vertical_size().is_some() && self.config.preview_tab == PreviewTab::Vertical && !self.picking_region
+        self.second_canvas_size().is_some() && self.config.preview_tab == PreviewTab::Vertical && !self.picking_region
     }
 
     /// Keeps the shown session's vertical canvas in step: made while it is wanted, told what to

@@ -401,6 +401,16 @@ impl<M: Muxer> Outputs<M> {
         true
     }
 
+    /// Starts forwarding to the stream target `id` (`add_stream`), held `delay` seconds behind
+    /// when it is the only one: the delay went with the last target that left (`remove_stream`),
+    /// and is set again for a target retried after. One joining others keeps the delay they have.
+    pub fn join_stream(&mut self, id: u64, sink: crate::rtmp::StreamSink, delay: Option<u32>) -> bool {
+        if self.streams.iter().all(|(other, _)| *other == id) {
+            self.set_stream_delay(delay);
+        }
+        self.add_stream(id, sink)
+    }
+
     /// Stops forwarding to the stream target `id`; the others go on.
     pub fn remove_stream(&mut self, id: u64) {
         self.streams.retain(|(other, _)| *other != id);
@@ -1738,6 +1748,28 @@ mod tests {
         assert!(!kinds(&probe.items(), "video").is_empty() || before > 0);
         outputs.pump_delay(8 * TICKS_PER_SECOND);
         assert!(outputs.delay_flushed(), "{:?}", outputs.delay_status());
+    }
+
+    #[test]
+    fn a_target_joining_outputs_that_feed_none_is_delayed_too() {
+        // The only target failed and left (the delay went with it), then is retried.
+        let mut outputs = Outputs::<Coded>::default();
+        outputs.set_stream_delay(Some(10));
+        let (_, sink) = crate::rtmp::StreamSink::for_test();
+        assert!(outputs.join_stream(0, sink, Some(10)));
+        outputs.remove_stream(0);
+        assert!(outputs.delay_status().is_none());
+        let (probe, sink) = crate::rtmp::StreamSink::for_test();
+        assert!(outputs.join_stream(0, sink, Some(10)));
+        assert!(outputs.delay_status().is_some(), "the retried target is held back as before");
+        feed_coded(&mut outputs, 1, 0, 90);
+        let items = probe.items();
+        assert_eq!(kinds(&items, "key").len() + kinds(&items, "video").len(), 0, "all held");
+        // Another target joining one that runs keeps what the delay holds.
+        let held = outputs.delay_status().unwrap().buffered_secs;
+        let (_, sink) = crate::rtmp::StreamSink::for_test();
+        assert!(outputs.join_stream(1, sink, Some(10)));
+        assert_eq!(outputs.delay_status().unwrap().buffered_secs, held);
     }
 
     #[test]
