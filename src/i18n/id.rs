@@ -739,4 +739,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Ultra", "Ultra"),
     ("Quality Preset", "Preset Kualitas"),
     ("Sets resolution, FPS, stream bitrate and recording quality.", "Mengatur resolusi, FPS, bitrate streaming, dan kualitas rekaman."),
+    ("Landscape", "Lanskap"),
+    ("Vertical", "Vertikal"),
+    ("Layers are placed on the Landscape tab.", "Lapisan diatur di tab Lanskap."),
 ];

@@ -789,4 +789,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Ultra", "Ультра"),
     ("Quality Preset", "Профиль качества"),
     ("Sets resolution, FPS, stream bitrate and recording quality.", "Задаёт разрешение, FPS, битрейт трансляции и качество записи."),
+    ("Landscape", "Горизонтально"),
+    ("Vertical", "Вертикально"),
+    ("Layers are placed on the Landscape tab.", "Слои размещаются на вкладке «Горизонтально»."),
 ];

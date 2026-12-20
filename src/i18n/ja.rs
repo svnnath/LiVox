@@ -786,4 +786,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Ultra", "ウルトラ"),
     ("Quality Preset", "画質プリセット"),
     ("Sets resolution, FPS, stream bitrate and recording quality.", "解像度、FPS、配信ビットレート、録画品質をまとめて設定します。"),
+    ("Landscape", "横長"),
+    ("Vertical", "縦長"),
+    ("Layers are placed on the Landscape tab.", "レイヤーは「横長」タブで配置します。"),
 ];

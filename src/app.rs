@@ -34,7 +34,7 @@ use crate::audio::{self, Device, Input, InputKind, METER_FLOOR, Mixer};
 use crate::camera::{self, Camera, CameraConfig, CameraDevice, CameraFrame, PixelRect, Place};
 use crate::capture::{self, EncodingProfile, RecordConfig, Session, SessionOptions, Source, SourceId, VideoChoice};
 use crate::platform::encoder::{Encoder, PendingFile};
-use crate::config::{Config, HOTKEY_ACTIONS, Hotkeys, MAX_VOLUME, Quality, RateControl, Region, Resolution, SECONDS_MOVE_UP, StreamConfig, StreamService, VideoCodec, WindowPlace};
+use crate::config::{Config, HOTKEY_ACTIONS, Hotkeys, MAX_VOLUME, PreviewTab, Quality, RateControl, Region, Resolution, SECONDS_MOVE_UP, StreamConfig, StreamService, VideoCodec, WindowPlace};
 use crate::hotkeys::{self, Binding, GlobalHotkeys};
 use crate::i18n::{self, Language, tr};
 use crate::rtmp::{StreamClient, StreamConnectionState, StreamHealth, StreamMeta, parse_rtmp_url};
@@ -153,6 +153,8 @@ enum RecState {
         extras: Vec<LiveTarget>,
         /// The encoder settings the session runs with, whichever output started it.
         encoding: EncodingProfile,
+        /// A vertical encoder runs for this stream (its canvas is then drawn on any tab).
+        vertical_live: bool,
     },
     /// The last output was stopped and the recording is being written out.
     Saving(Receiver<Result<PathBuf, String>>),
@@ -920,6 +922,8 @@ impl App {
         if self.active_session().is_some() {
             return;
         }
+        // The preview's vertical canvas went with it.
+        self.scene_ui.pushed_vertical = None;
         #[cfg(windows)]
         if let Some(SourceId::Window(w)) = self.selected
             && !capture::window_open(w)
@@ -947,6 +951,7 @@ impl App {
             Ok(s) => {
                 self.preview = Some(s);
                 self.scene_ui.pushed = Some(composition);
+                self.sync_vertical(None);
                 self.connect_camera();
             }
             Err(e) => self.source_lost(tr!("No se pudo capturar la fuente: {}", "Could not capture the source: {}", e)),
@@ -1488,8 +1493,11 @@ impl App {
                 shared.push_audio(pcm);
             })
         });
-        self.rec = RecState::Active { session: Box::new(session), mixer, recording: None, replay: false, stream: None, extras: Vec::new(), encoding };
+        self.rec = RecState::Active { session: Box::new(session), mixer, recording: None, replay: false, stream: None, extras: Vec::new(), encoding, vertical_live: false };
         self.scene_ui.pushed = Some(composition);
+        // A new session has no vertical canvas yet.
+        self.scene_ui.pushed_vertical = None;
+        self.sync_vertical(None);
         self.connect_camera();
         self.apply_capture_visibility();
         true
@@ -2372,6 +2380,7 @@ impl App {
             let ctx = self.ctx.clone();
             self.restart_preview(&ctx);
         }
+        self.sync_vertical(None);
         if let Err(e) = self.config.save() {
             let text = tr!("No se pudieron guardar los ajustes: {}", "Could not save the settings: {}", e);
             self.settings_error = Some(text.clone());
@@ -2570,13 +2579,46 @@ impl App {
             })
     }
 
+    /// Above the preview, with a vertical canvas beside the main one: Landscape | Vertical.
+    fn preview_tabs(&mut self, ui: &mut egui::Ui) {
+        let mut picked = None;
+        ui.horizontal(|ui| {
+            for (tab, text) in [(PreviewTab::Landscape, tr!("Horizontal", "Landscape")), (PreviewTab::Vertical, tr!("Vertical", "Vertical"))] {
+                let tone = if self.config.preview_tab == tab { Tone::Primary } else { Tone::Quiet };
+                if toned_button(ui, tone, text, vec2(90.0, 0.0)).clicked() {
+                    picked = Some(tab);
+                }
+            }
+        });
+        ui.add_space(4.0);
+        if let Some(tab) = picked.filter(|&t| t != self.config.preview_tab) {
+            self.config.preview_tab = tab;
+            if let Err(e) = self.config.save() {
+                self.set_status(tr!("No se pudieron guardar los ajustes: {}", "Could not save the settings: {}", e), None, true);
+            }
+            self.sync_vertical(None);
+        }
+    }
+
     fn preview_area(&mut self, ui: &mut egui::Ui) {
+        // The vertical canvas's tab is Windows' only: the Linux recording draws no layers.
+        if cfg!(windows) && self.config.vertical_size().is_some() {
+            self.preview_tabs(ui);
+        }
+        let vertical = cfg!(windows) && self.vertical_shown();
+        // On the Vertical tab, a line under the strip says where the layers are placed.
+        let hint = if vertical { PREVIEW_STRIP } else { 0.0 };
         // The monitor, then its info strip: what the canvas is, and the tally.
         let available = ui.available_size();
-        let monitor = vec2(available.x, (available.y - PREVIEW_STRIP - 4.0).max(0.0));
+        let monitor = vec2(available.x, (available.y - PREVIEW_STRIP - 4.0 - hint).max(0.0));
         let (rect, response) = ui.allocate_exact_size(monitor, Sense::click_and_drag());
         let strip = Rect::from_min_size(pos2(rect.left(), rect.bottom() + 4.0), vec2(rect.width(), PREVIEW_STRIP));
-        ui.allocate_space(vec2(available.x, PREVIEW_STRIP + 4.0));
+        ui.allocate_space(vec2(available.x, PREVIEW_STRIP + 4.0 + hint));
+        if vertical {
+            let text = tr!("Las capas se colocan en la pestaña Horizontal.", "Layers are placed on the Landscape tab.");
+            let at = pos2(rect.center().x, strip.bottom() + hint / 2.0);
+            ui.painter().text(at, Align2::CENTER_CENTER, text, FontId::proportional(12.0), pal().text_secondary);
+        }
         let (source, stretch) = {
             let session = self.active_session().or(self.preview.as_ref());
             let source = session.and_then(Session::source_size);
@@ -2589,6 +2631,8 @@ impl App {
             let stretch = self.stretch_applies(session, source);
             (source, stretch)
         };
+        // The Vertical tab shows the 9:16 canvas, centered on the bezel.
+        let (source, stretch) = if vertical { (self.config.vertical_size(), false) } else { (source, stretch) };
         let preview_source = if stretch {
             source.map(|s| crate::config::canvas_size(true, s))
         } else {
@@ -2605,7 +2649,7 @@ impl App {
             }
             // The layer right-clicked (selected by it), as in OBS's Transform menu.
             #[cfg(windows)]
-            if let Some(id) = self.scene_ui.selected.filter(|&id| self.config.scene().find(id).is_some_and(|i| !i.locked)) {
+            if !vertical && let Some(id) = self.scene_ui.selected.filter(|&id| self.config.scene().find(id).is_some_and(|i| !i.locked)) {
                 ui.separator();
                 self.arrange_menu(ui, id);
             }
@@ -2660,7 +2704,8 @@ impl App {
         {
             if self.picking_region {
                 self.pick_region(ui, &response, &painter, canvas, source);
-            } else {
+            } else if !vertical {
+                // Layers are picked and moved on the landscape canvas only.
                 self.scene_preview(ui, &response, &painter, canvas, source);
             }
         }
@@ -5646,6 +5691,61 @@ mod tests {
         assert!(matches!(actions[at], Action::Scene(1)));
         app.handle(&ctx, actions[at]);
         assert_eq!(app.config.active_scene, 1);
+    }
+
+    /// A test app whose scene has a screen and a webcam.
+    fn app_with_screen_and_webcam() -> App {
+        let mut app = test_app();
+        app.config.source_label = Some("Display 1".into());
+        app.config.camera = Some(CameraConfig { device: "cam".into(), name: "Cam".into(), place: Place::default() });
+        app.config.migrate_to_scenes();
+        app
+    }
+
+    #[test]
+    fn the_vertical_composition_lays_out_a_copy_of_the_scene() {
+        let mut app = app_with_screen_and_webcam();
+        app.config.vertical_output.layout = crate::scene::VerticalLayout::SplitScreen;
+        let before = app.config.scene().clone();
+        let vertical = app.build_vertical_composition().expect("a vertical composition");
+        assert_eq!(vertical.canvas, (1080, 1920));
+        // Split screen: the screen on the top half.
+        let capture = vertical.capture_layer().expect("the screen is drawn");
+        let main = app.build_composition();
+        assert_ne!(Some(capture), main.capture_layer(), "laid out for the vertical canvas");
+        assert_eq!(app.config.scene(), &before, "the scene in the settings is not changed");
+    }
+
+    #[test]
+    fn no_vertical_composition_on_a_vertical_main_canvas() {
+        let mut app = app_with_screen_and_webcam();
+        app.config.canvas = crate::scene::CanvasMode::Vertical1080;
+        assert!(app.build_vertical_composition().is_none());
+        assert!(!app.vertical_wanted());
+    }
+
+    #[test]
+    fn a_scene_change_reaches_both_canvases() {
+        let _language = LANGUAGE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut app = app_with_screen_and_webcam();
+        // A second scene with only a screen, at half opacity: switching to it starts no preview
+        // session here (no source is open in tests), and both canvases draw it differently.
+        let mut second = app.config.scene().clone();
+        second.items.retain(|i| i.kind.is_capture());
+        if let Some(item) = second.capture_mut() {
+            item.transform.opacity = 0.5;
+        }
+        app.config.scenes.push(second);
+        assert!(!app.vertical_wanted(), "the Landscape tab and no vertical target: no vertical canvas");
+        app.config.preview_tab = crate::config::PreviewTab::Vertical;
+        assert!(app.vertical_wanted());
+        let before = (app.build_composition(), app.build_vertical_composition().expect("a vertical composition"));
+        app.switch_scene(&egui::Context::default(), 1);
+        let after = (app.build_composition(), app.build_vertical_composition().expect("a vertical composition"));
+        assert_ne!(before.0, after.0, "the landscape canvas shows the new scene");
+        assert_ne!(before.1, after.1, "the vertical canvas shows the new scene");
+        let camera = |c: &crate::scene::Composition| c.layers.iter().any(|l| l.content == crate::scene::Content::Camera);
+        assert!(camera(&before.1) && !camera(&after.1), "the old scene's webcam is gone from the vertical canvas");
     }
 
     #[test]

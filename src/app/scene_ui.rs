@@ -9,7 +9,7 @@
 //! (`load_scene_into_legacy`).
 
 use super::*;
-use crate::capture::CanvasSetup;
+use crate::capture::{CanvasSetup, VerticalSetup};
 use crate::overlay::{OverlayCache, TEXT_FILE_POLL};
 use crate::scene::{
     BrowserItem, CameraCrop, CaptureItem, Composition, Content, Crop, Fit, Frame, IdSource, ImageItem, LayerKind, MAX_ITEMS, MotionBlur, MotionBlurMode, MotionPreset, MAX_SCENES, MAX_SIZE, MIN_SIZE, Preset, RectF,
@@ -28,6 +28,8 @@ pub(super) struct SceneUi {
     pub browsers: crate::browser::BrowserSources,
     /// What the session was last told to draw.
     pub pushed: Option<Composition>,
+    /// What the session's vertical canvas was last told to draw; none while it has none.
+    pub pushed_vertical: Option<Composition>,
     /// The item selected in the Sources dock and on the preview.
     pub selected: Option<u64>,
     /// The item whose properties are open.
@@ -119,6 +121,30 @@ struct LayerRect {
     id: u64,
     rect: RectF,
     content: Option<(f32, f32)>,
+}
+
+/// What `scene` draws on `canvas`: images and texts pictured at the canvas's height, browsers and
+/// the phone with their latest pictures.
+fn compose(scene: &Scene, canvas: (u32, u32), ui: &mut SceneUi, phone: &phone_ui::PhoneUi) -> Composition {
+    let frame = phone.frame();
+    let (overlays, browsers) = (&mut ui.overlays, &ui.browsers);
+    let mut composition = scene.composition(canvas, |item| match item.kind {
+        LayerKind::Browser(_) => browsers.bitmap(item.id),
+        LayerKind::PhoneMirror(_) => frame.clone(),
+        _ => overlays.bitmap(item, canvas.1),
+    });
+    // A phone layer cutting black bars: the bars first, then the crop set by hand within what
+    // is left.
+    if let Some(bars) = phone.bars() {
+        for layer in &mut composition.layers {
+            if let Some(LayerKind::PhoneMirror(p)) = scene.find(layer.item).map(|i| &i.kind)
+                && p.auto_crop_black_bars
+            {
+                layer.crop = bars.then(layer.crop);
+            }
+        }
+    }
+    composition
 }
 
 impl App {
@@ -217,31 +243,73 @@ impl App {
         if self.picking_region {
             return Composition::capture_only(canvas, None, false, None);
         }
-        let phone = self.phone.frame();
-        let bars = self.phone.bars();
-        let (config, ui) = (&self.config, &mut self.scene_ui);
+        let config = &self.config;
         let scene = config.scene();
-        ui.overlays.poll_files(&scene.items, Instant::now());
+        self.scene_ui.overlays.poll_files(&scene.items, Instant::now());
         let all: HashSet<u64> = config.scenes.iter().flat_map(|s| &s.items).map(|i| i.id).collect();
-        ui.overlays.retain(&all);
-        let (overlays, browsers) = (&mut ui.overlays, &ui.browsers);
-        let mut composition = scene.composition(canvas, |item| match item.kind {
-            LayerKind::Browser(_) => browsers.bitmap(item.id),
-            LayerKind::PhoneMirror(_) => phone.clone(),
-            _ => overlays.bitmap(item, canvas.1),
-        });
-        // A phone layer cutting black bars: the bars first, then the crop set by hand within
-        // what is left.
-        if let Some(bars) = bars {
-            for layer in &mut composition.layers {
-                if let Some(LayerKind::PhoneMirror(p)) = scene.find(layer.item).map(|i| &i.kind)
-                    && p.auto_crop_black_bars
-                {
-                    layer.crop = bars.then(layer.crop);
-                }
+        self.scene_ui.overlays.retain(&all);
+        compose(scene, canvas, &mut self.scene_ui, &self.phone)
+    }
+
+    /// What the vertical canvas draws: a copy of the scene shown laid out for it. None when
+    /// there is no vertical canvas (the main one is vertical) or while a region is picked.
+    pub(super) fn build_vertical_composition(&mut self) -> Option<Composition> {
+        let canvas = self.config.vertical_size()?;
+        if self.picking_region {
+            return None;
+        }
+        // The scene in the settings stays as it is.
+        let mut scene = self.config.scene().clone();
+        scene.apply_vertical_layout(self.config.vertical_output.layout);
+        Some(compose(&scene, canvas, &mut self.scene_ui, &self.phone))
+    }
+
+    /// Whether the session draws the vertical canvas: there is one, and it is shown or streamed.
+    pub(super) fn vertical_wanted(&self) -> bool {
+        let live = matches!(self.rec, RecState::Active { vertical_live: true, .. });
+        self.config.vertical_size().is_some() && (self.config.preview_tab == PreviewTab::Vertical || live)
+    }
+
+    /// Whether the preview shows the vertical canvas: the Vertical tab, except while a region is
+    /// picked (on the landscape picture).
+    pub(super) fn vertical_shown(&self) -> bool {
+        self.config.vertical_size().is_some() && self.config.preview_tab == PreviewTab::Vertical && !self.picking_region
+    }
+
+    /// Keeps the shown session's vertical canvas in step: made while it is wanted, told what to
+    /// draw when that changed (faded into over `fade`), shown on the preview on the Vertical tab,
+    /// and gone when no longer wanted.
+    pub(super) fn sync_vertical(&mut self, fade: Option<Duration>) {
+        let shown = self.vertical_shown();
+        let Some(session) = self.shown_session() else {
+            self.scene_ui.pushed_vertical = None;
+            return;
+        };
+        session.set_preview_vertical(shown);
+        if !self.vertical_wanted() {
+            if self.scene_ui.pushed_vertical.take().is_some()
+                && let Some(session) = self.shown_session()
+            {
+                session.set_vertical(None);
+            }
+            return;
+        }
+        // While a region is picked, the vertical canvas keeps what it drew.
+        let Some(composition) = self.build_vertical_composition() else { return };
+        let pushed = self.scene_ui.pushed_vertical.as_ref();
+        if pushed == Some(&composition) {
+            return;
+        }
+        let made = pushed.is_some_and(|p| p.canvas == composition.canvas);
+        if let Some(session) = self.shown_session() {
+            if made {
+                session.set_vertical_composition(composition.clone(), fade);
+            } else {
+                // Made, or made again at its new size.
+                session.set_vertical(Some(VerticalSetup { size: composition.canvas, composition: composition.clone() }));
             }
         }
-        composition
+        self.scene_ui.pushed_vertical = Some(composition);
     }
 
     /// Runs a browser for each browser layer that is shown (and for those set to keep running
@@ -267,7 +335,7 @@ impl App {
     pub(super) fn push_composition(&mut self, ctx: &egui::Context) {
         self.sync_browsers();
         if self.shown_session().is_none() {
-            self.scene_ui.pushed = None;
+            (self.scene_ui.pushed, self.scene_ui.pushed_vertical) = (None, None);
             return;
         }
         let composition = self.build_composition();
@@ -284,6 +352,7 @@ impl App {
                 self.set_status(tr!("No se pudo capturar la fuente: {}", "Could not capture the source: {}", e), None, true);
             }
         }
+        self.sync_vertical(None);
         if self.config.scene().items.iter().any(|i| matches!(&i.kind, LayerKind::Text(t) if matches!(t.source, TextSource::File(_)))) {
             ctx.request_repaint_after(TEXT_FILE_POLL);
         }
@@ -367,6 +436,8 @@ impl App {
             session.set_composition(composition.clone(), fade);
         }
         self.scene_ui.pushed = Some(composition);
+        // The vertical canvas fades to the new scene with the main one.
+        self.sync_vertical(fade);
         if let Some(e) = error {
             self.set_status(tr!("No se pudo capturar la fuente: {}", "Could not capture the source: {}", e), None, true);
         }

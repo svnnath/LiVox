@@ -366,10 +366,8 @@ impl Session {
     pub fn set_composition(&self, _composition: crate::scene::Composition, _fade: Option<Duration>) {}
 
     /// The vertical canvas is drawn by the Windows compositor only.
-    #[allow(dead_code)]
     pub fn set_vertical(&self, _setup: Option<crate::capture::VerticalSetup>) {}
 
-    #[allow(dead_code)]
     pub fn set_vertical_composition(&self, _composition: crate::scene::Composition, _fade: Option<Duration>) {}
 
     #[allow(dead_code)]
@@ -385,7 +383,6 @@ impl Session {
         None
     }
 
-    #[allow(dead_code)]
     pub fn set_preview_vertical(&self, _on: bool) {}
 
     /// Moves the webcam (dragged on the preview).

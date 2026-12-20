@@ -193,8 +193,6 @@ pub enum CanvasSetup {
 /// The vertical (9:16) canvas drawn beside the main one, from the same capture: its size and
 /// what is drawn on it.
 #[derive(Clone)]
-// Made by the app from Task 4 (`sync_vertical`) on.
-#[allow(dead_code)]
 pub struct VerticalSetup {
     pub size: (u32, u32),
     pub composition: crate::scene::Composition,

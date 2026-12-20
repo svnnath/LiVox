@@ -789,4 +789,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Ultra", "Ultra"),
     ("Quality Preset", "Ustawienie jakości"),
     ("Sets resolution, FPS, stream bitrate and recording quality.", "Ustawia rozdzielczość, liczbę klatek, bitrate transmisji i jakość nagrywania."),
+    ("Landscape", "Poziomo"),
+    ("Vertical", "Pionowo"),
+    ("Layers are placed on the Landscape tab.", "Warstwy rozmieszcza się na karcie Poziomo."),
 ];

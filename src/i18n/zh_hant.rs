@@ -768,4 +768,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Ultra", "超高"),
     ("Quality Preset", "畫質預設"),
     ("Sets resolution, FPS, stream bitrate and recording quality.", "同時設定解析度、影格率、直播位元率與錄影品質。"),
+    ("Landscape", "橫式"),
+    ("Vertical", "直式"),
+    ("Layers are placed on the Landscape tab.", "圖層在「橫式」分頁中擺放。"),
 ];

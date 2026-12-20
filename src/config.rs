@@ -1657,7 +1657,6 @@ impl Config {
     }
 
     /// The second canvas's size; none when the main canvas is already vertical.
-    #[allow(dead_code)] // used by the vertical output (a later task)
     pub fn vertical_size(&self) -> Option<(u32, u32)> {
         if self.canvas.is_vertical() { None } else { self.vertical_output.size.size() }
     }

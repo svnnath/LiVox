@@ -1115,15 +1115,11 @@ impl Session {
     }
 
     /// Draws a vertical canvas beside the main one from now on, or none (its encoder stopped).
-    // Called by the app from Task 4 (`sync_vertical`) on.
-    #[allow(dead_code)]
     pub fn set_vertical(&self, setup: Option<VerticalSetup>) {
         self.shared.set_vertical(setup);
     }
 
     /// What to draw on the vertical canvas from now on, faded into over `fade` if given.
-    // Called by the app from Task 4 (`sync_vertical`) on.
-    #[allow(dead_code)]
     pub fn set_vertical_composition(&self, composition: Composition, fade: Option<Duration>) {
         self.shared.set_vertical_composition(composition, fade);
     }
@@ -1150,8 +1146,6 @@ impl Session {
     }
 
     /// Whether the preview shows the vertical canvas (when there is one) or the main one.
-    // Called by the app from Task 4 (the preview tab) on.
-    #[allow(dead_code)]
     pub fn set_preview_vertical(&self, on: bool) {
         self.shared.preview_vertical.store(on, Ordering::Relaxed);
     }
