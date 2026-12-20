@@ -6,6 +6,8 @@ All notable changes to LiVox are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-20
+
 ### Added
 
 - **Vertical output.** Stream a 9:16 canvas and the landscape one at once: each stream target picks
@@ -193,7 +195,8 @@ First standalone release of **RustKam**, built on the MIT-licensed
   (`github.com/IbnkbarProject/RustKam`). An upstream Obs Lite release is never offered or
   installed.
 
-[Unreleased]: https://github.com/svnnath/LiVox/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/svnnath/LiVox/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/svnnath/LiVox/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/svnnath/LiVox/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/svnnath/LiVox/commits/v1.2.0
 [1.1.0]: https://github.com/IbnkbarProject/RustKam/compare/v1.0.1...v1.1.0
