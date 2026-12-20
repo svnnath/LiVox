@@ -38,7 +38,7 @@ use super::duplication::{Duplication, OnFrame, Screen, device_for};
 use super::encoder::{Encoder, EncoderSettings, Outputs};
 use crate::camera::{CameraFrame, Place};
 use crate::media::Clock;
-use crate::capture::{AudioApp, CanvasSetup, PREVIEW_DEFAULT_WIDTH, PreviewFrame, RecordConfig, SessionOptions, Source, SourceId};
+use crate::capture::{AudioApp, CanvasSetup, PREVIEW_DEFAULT_WIDTH, PreviewFrame, RecordConfig, SessionOptions, Source, SourceId, VerticalSetup};
 use crate::i18n::tr;
 use crate::scene::{Composition, MotionBlurMode};
 
@@ -139,6 +139,14 @@ struct Setup {
     fps: u32,
 }
 
+/// The vertical canvas beside the main one: its stage, its encoder while a stream uses it, and
+/// where that encoder's packets go.
+struct VerticalOutputState {
+    stage: Arc<Stage>,
+    encoder: Option<Encoder>,
+    outputs: Arc<Mutex<Outputs>>,
+}
+
 /// State shared between the capture thread, the audio mixer and the UI.
 pub struct Shared {
     pub preview: Mutex<Option<PreviewFrame>>,
@@ -167,6 +175,14 @@ pub struct Shared {
     composition: Mutex<Composition>,
     /// The newest webcam picture while there is no stage yet.
     camera: Mutex<Option<CameraFrame>>,
+    /// The vertical canvas asked for (`set_vertical`), with what to draw on it: kept until the
+    /// main stage exists, and for a vertical stage made again with it.
+    vertical_setup: Mutex<Option<VerticalSetup>>,
+    /// The vertical canvas, made on the main stage's device. Locked after `vertical_setup`, and
+    /// never while `stage` is held.
+    vertical: Mutex<Option<VerticalOutputState>>,
+    /// The preview shows the vertical canvas (when there is one).
+    preview_vertical: AtomicBool,
     setup: Setup,
     repaint: Option<eframe::egui::Context>,
 }
@@ -188,6 +204,9 @@ impl Shared {
             stage: Mutex::new(None),
             composition: Mutex::new(composition),
             camera: Mutex::new(None),
+            vertical_setup: Mutex::new(None),
+            vertical: Mutex::new(None),
+            preview_vertical: AtomicBool::new(false),
             setup,
             repaint,
         }
@@ -196,6 +215,14 @@ impl Shared {
     /// The stage, made on `device` for a `capture`-sized picture if there is none yet, or made
     /// again while nothing records when the canvas should now be another size (a region chosen).
     fn stage_for(&self, device: &ID3D11Device, capture: Option<Size>) -> Result<Arc<Stage>, String> {
+        let stage = self.main_stage_for(device, capture)?;
+        // A vertical canvas asked for before there was a main one is made now, beside it. One
+        // that cannot be made leaves the main canvas going (starting its encoder says so).
+        self.make_vertical(&stage.device);
+        Ok(stage)
+    }
+
+    fn main_stage_for(&self, device: &ID3D11Device, capture: Option<Size>) -> Result<Arc<Stage>, String> {
         let composition = self.composition.lock().unwrap().clone();
         let wanted = match (self.setup.canvas, capture) {
             (CanvasSetup::Fixed { size, .. }, _) => size,
@@ -277,17 +304,164 @@ impl Shared {
 
     /// A webcam picture, for the canvas.
     pub fn push_camera(&self, frame: &CameraFrame) {
-        match self.stage.lock().unwrap().clone() {
+        let stage = self.stage.lock().unwrap().clone();
+        match stage {
             Some(stage) => stage.push_camera(frame),
             None => *self.camera.lock().unwrap() = Some(CameraFrame { width: frame.width, height: frame.height, bgra: frame.bgra.clone() }),
+        }
+        if let Some(vertical) = self.vertical_stage() {
+            vertical.push_camera(frame);
         }
     }
 
     /// The camera stopped: its last picture goes at once.
     pub fn clear_camera(&self) {
         *self.camera.lock().unwrap() = None;
-        if let Some(stage) = self.stage.lock().unwrap().clone() {
+        for stage in self.stages() {
             stage.clear_camera();
+        }
+    }
+
+    /// The capture stopped (another source, or none): its last picture goes from every canvas.
+    fn clear_capture(&self) {
+        for stage in self.stages() {
+            stage.clear_capture();
+        }
+    }
+
+    /// The main stage and the vertical one, those that exist.
+    fn stages(&self) -> Vec<Arc<Stage>> {
+        let main = self.stage.lock().unwrap().clone();
+        main.into_iter().chain(self.vertical_stage()).collect()
+    }
+
+    /// The vertical canvas, while there is one.
+    fn vertical_stage(&self) -> Option<Arc<Stage>> {
+        self.vertical.lock().unwrap().as_ref().map(|v| v.stage.clone())
+    }
+
+    /// Draws a vertical canvas beside the main one from now on (made at once if the main one
+    /// exists, else with it), or none: its encoder stops and its stage goes. Asked for again at
+    /// another size, it is made again (its encoder stopped); at the same size it only takes the
+    /// new composition.
+    pub fn set_vertical(&self, setup: Option<VerticalSetup>) {
+        let device = self.stage.lock().unwrap().as_ref().map(|s| s.device.clone());
+        let (kept, dropped) = {
+            let mut wanted = self.vertical_setup.lock().unwrap();
+            let mut vertical = self.vertical.lock().unwrap();
+            let kept = match (&setup, vertical.as_ref()) {
+                (Some(new), Some(v)) if v.stage.size == new.size => Some((v.stage.clone(), new.composition.clone().on_canvas(new.size))),
+                _ => None,
+            };
+            let dropped = if kept.is_none() { vertical.take() } else { None };
+            *wanted = setup;
+            (kept, dropped)
+        };
+        if let Some((stage, composition)) = kept {
+            stage.set_composition(composition);
+        }
+        // Its encoder is stopped outside the locks: the mixer and the capture take them.
+        if let Some(old) = dropped {
+            Self::stop_encoder_of(old);
+        }
+        if let Some(device) = device {
+            self.make_vertical(&device);
+        }
+    }
+
+    /// Makes the vertical stage on `device` if one is asked for and there is none yet.
+    fn make_vertical(&self, device: &ID3D11Device) {
+        let mut wanted = self.vertical_setup.lock().unwrap();
+        let Some(setup) = wanted.as_ref() else { return };
+        let mut vertical = self.vertical.lock().unwrap();
+        if vertical.is_some() {
+            return;
+        }
+        match Stage::new(device, setup.size) {
+            Ok(stage) => {
+                stage.set_composition(setup.composition.clone().on_canvas(setup.size));
+                *vertical = Some(VerticalOutputState { stage: Arc::new(stage), encoder: None, outputs: Arc::default() });
+            }
+            // Not tried again with every picture: starting its encoder says there is none.
+            Err(_) => *wanted = None,
+        }
+    }
+
+    /// What to draw on the vertical canvas from now on, faded into over `fade` if given.
+    fn set_vertical_composition(&self, composition: Composition, fade: Option<Duration>) {
+        if let Some(setup) = self.vertical_setup.lock().unwrap().as_mut() {
+            setup.composition = composition.clone();
+        }
+        if let Some(stage) = self.vertical_stage() {
+            if let Some(duration) = fade {
+                stage.start_fade(duration);
+            }
+            stage.set_composition(composition.on_canvas(stage.size));
+        }
+    }
+
+    /// Starts the vertical canvas's encoder, on the session's running clock; one already running
+    /// goes on.
+    fn start_vertical_encoder(&self, settings: EncoderSettings) -> Result<(), String> {
+        let no_canvas = || tr!("todavía no hay imagen de la fuente", "there is no image from the source yet").to_owned();
+        let (stage, outputs) = {
+            let vertical = self.vertical.lock().unwrap();
+            let v = vertical.as_ref().ok_or_else(no_canvas)?;
+            if v.encoder.is_some() {
+                return Ok(());
+            }
+            (v.stage.clone(), v.outputs.clone())
+        };
+        // Made outside the lock, as the main one: starting a hardware encoder can take a moment.
+        let encoder = Encoder::new(stage.clone(), settings, self.clock.clone(), self.encoder_ready.clone(), outputs)?;
+        let mut vertical = self.vertical.lock().unwrap();
+        match vertical.as_mut() {
+            Some(v) if Arc::ptr_eq(&v.stage, &stage) && v.encoder.is_none() => {
+                v.encoder = Some(encoder);
+                drop(vertical);
+                // Motion blur "only while recording" shows on it now.
+                stage.set_output_active(true);
+                Ok(())
+            }
+            // Started meanwhile elsewhere: that one goes on.
+            Some(v) if Arc::ptr_eq(&v.stage, &stage) => Ok(()),
+            // The canvas went (or was made again) meanwhile.
+            _ => Err(no_canvas()),
+        }
+    }
+
+    /// Stops the vertical canvas's encoder, if it runs; its streams are let go.
+    fn stop_vertical_encoder(&self) {
+        let stopped = self.vertical.lock().unwrap().as_mut().and_then(|v| v.encoder.take().map(|encoder| (encoder, v.stage.clone(), v.outputs.clone())));
+        if let Some((encoder, stage, outputs)) = stopped {
+            stage.set_output_active(false);
+            let _ = encoder.finish();
+            outputs.lock().unwrap().clear_streams();
+        }
+    }
+
+    fn stop_encoder_of(state: VerticalOutputState) {
+        if let Some(encoder) = state.encoder {
+            let _ = encoder.finish();
+        }
+        state.outputs.lock().unwrap().clear_streams();
+    }
+
+    /// Where the vertical encoder's packets go, while it runs.
+    fn vertical_outputs(&self) -> Option<Arc<Mutex<Outputs>>> {
+        self.vertical.lock().unwrap().as_ref().filter(|v| v.encoder.is_some()).map(|v| v.outputs.clone())
+    }
+
+    /// The mixer's PCM, a block per track: all of it to the main encoder, Track 1 to the
+    /// vertical one.
+    pub fn push_audio(&self, pcm: Vec<Vec<u8>>) {
+        if let Some(track) = pcm.first()
+            && let Some(encoder) = self.vertical.lock().unwrap().as_ref().and_then(|v| v.encoder.as_ref())
+        {
+            encoder.push_audio(vec![track.clone()]);
+        }
+        if let Some(encoder) = self.encoder.lock().unwrap().as_ref() {
+            encoder.push_audio(pcm);
         }
     }
 }
@@ -654,6 +828,9 @@ impl Sink {
         let stage = shared.stage_for(device, Some(size))?;
         // A picture that could not be copied over (a lost device) is skipped: the next one may be.
         let _ = stage.push_capture(device, context, texture);
+        if let Some(vertical) = shared.vertical_stage() {
+            let _ = vertical.push_capture(device, context, texture);
+        }
         shared.encoder_for(&stage)?;
         Ok(())
     }
@@ -726,7 +903,9 @@ fn preview_loop(shared: &Shared, interval: Duration, stop: &AtomicBool) {
             thread::sleep(LOOK_AGAIN);
             continue;
         }
-        let Some(stage) = shared.stage.lock().unwrap().clone() else {
+        let main = shared.stage.lock().unwrap().clone();
+        let vertical = if shared.preview_vertical.load(Ordering::Relaxed) { shared.vertical_stage() } else { None };
+        let Some(stage) = vertical.or(main) else {
             thread::sleep(Duration::from_millis(10));
             continue;
         };
@@ -875,9 +1054,7 @@ impl Session {
             let _ = control.stop();
         }
         *self.shared.capture_size.lock().unwrap() = None;
-        if let Some(stage) = self.shared.stage.lock().unwrap().clone() {
-            stage.clear_capture();
-        }
+        self.shared.clear_capture();
         self.cursor = cursor;
         self.source = source;
         self.unthrottled = self.shared.wants_unthrottled();
@@ -914,7 +1091,7 @@ impl Session {
 
     /// Moves the webcam (dragged on the preview).
     pub fn set_webcam_place(&self, place: Place) {
-        if let Some(stage) = self.shared.stage.lock().unwrap().clone() {
+        for stage in self.shared.stages() {
             stage.set_webcam_place(place);
         }
     }
@@ -922,6 +1099,48 @@ impl Session {
     /// The camera stopped: its last picture goes.
     pub fn clear_camera(&self) {
         self.shared.clear_camera();
+    }
+
+    /// Draws a vertical canvas beside the main one from now on, or none (its encoder stopped).
+    // Called by the app from Task 4 (`sync_vertical`) on.
+    #[allow(dead_code)]
+    pub fn set_vertical(&self, setup: Option<VerticalSetup>) {
+        self.shared.set_vertical(setup);
+    }
+
+    /// What to draw on the vertical canvas from now on, faded into over `fade` if given.
+    // Called by the app from Task 4 (`sync_vertical`) on.
+    #[allow(dead_code)]
+    pub fn set_vertical_composition(&self, composition: Composition, fade: Option<Duration>) {
+        self.shared.set_vertical_composition(composition, fade);
+    }
+
+    /// Starts the vertical canvas's encoder on the running clock; `Ok` if it already runs.
+    // Called by the app from Task 5 (stream targets on the vertical canvas) on.
+    #[allow(dead_code)]
+    pub fn start_vertical_encoder(&self, settings: EncoderSettings) -> Result<(), String> {
+        self.shared.start_vertical_encoder(settings)
+    }
+
+    /// Stops the vertical canvas's encoder; its streams are let go.
+    // Called by the app from Task 5 on.
+    #[allow(dead_code)]
+    pub fn stop_vertical_encoder(&self) {
+        self.shared.stop_vertical_encoder();
+    }
+
+    /// Where the vertical encoder's packets go (the stream sinks), while it runs.
+    // Called by the app from Task 5 on.
+    #[allow(dead_code)]
+    pub fn vertical_outputs(&self) -> Option<Arc<Mutex<Outputs>>> {
+        self.shared.vertical_outputs()
+    }
+
+    /// Whether the preview shows the vertical canvas (when there is one) or the main one.
+    // Called by the app from Task 4 (the preview tab) on.
+    #[allow(dead_code)]
+    pub fn set_preview_vertical(&self, on: bool) {
+        self.shared.preview_vertical.store(on, Ordering::Relaxed);
     }
 
     /// The canvas size, once the canvas exists.
@@ -974,6 +1193,7 @@ impl Session {
             error = Some(e);
         }
         self.stop_preview();
+        self.shared.stop_vertical_encoder();
         (self.shared.encoder.lock().unwrap().take(), error)
     }
 
@@ -991,6 +1211,8 @@ impl Drop for Session {
             let _ = control.stop();
         }
         self.stop_preview();
+        // The mixer may keep `shared` a while longer: the vertical encoder stops with the session.
+        self.shared.stop_vertical_encoder();
     }
 }
 
@@ -1204,6 +1426,85 @@ mod tests {
         stage.clear_capture();
         let (_, _, rgba) = stage.snapshot().unwrap();
         assert_eq!(&rgba[middle..middle + 4], &[0, 0, 0, 255]);
+        let encoder = shared.encoder.lock().unwrap().take().unwrap();
+        let _ = encoder.finish();
+    }
+
+    /// The colour at the middle of `stage`'s canvas.
+    fn middle(stage: &Stage) -> Vec<u8> {
+        let (w, h, rgba) = stage.snapshot().unwrap();
+        let at = ((h / 2 * w + w / 2) * 4) as usize;
+        rgba[at..at + 4].to_vec()
+    }
+
+    #[test]
+    fn both_canvases_are_drawn_from_one_capture() {
+        let Ok((device, context)) = create_d3d_device() else {
+            return eprintln!("skipped, no D3D11 device");
+        };
+        let composition = Composition::capture_only((1, 1), None, false, None);
+        let shared = Arc::new(Shared::new(None, setup(false, CanvasSetup::Fixed { size: (64, 36), scale: false }), composition.clone()));
+        // Asked for before the main canvas exists: made with it, on its device.
+        shared.set_vertical(Some(VerticalSetup { size: (36, 64), composition }));
+        let mut sink = Sink::new(Flags { shared: shared.clone() });
+        sink.frame(&device, &context, &solid(&device, (64, 36), [255, 0, 0, 255])).unwrap();
+        let main = shared.stage.lock().unwrap().clone().unwrap();
+        let vertical = shared.vertical_stage().expect("the vertical canvas is made with the main one");
+        assert_eq!(vertical.size, (36, 64));
+        assert_eq!(vertical.device.as_raw(), main.device.as_raw(), "on the main canvas's device");
+        assert_eq!(middle(&main), [255, 0, 0, 255]);
+        assert_eq!(middle(&vertical), [255, 0, 0, 255]);
+        // The capture stops (another scene): gone from both.
+        shared.clear_capture();
+        assert_eq!(middle(&main), [0, 0, 0, 255]);
+        assert_eq!(middle(&vertical), [0, 0, 0, 255]);
+        // Not wanted any more: the stage goes.
+        shared.set_vertical(None);
+        assert!(shared.vertical_stage().is_none());
+    }
+
+    #[test]
+    fn a_second_encoder_joins_the_running_clock() {
+        let Ok((device, context)) = create_d3d_device() else {
+            return eprintln!("skipped, no D3D11 device");
+        };
+        let composition = Composition::capture_only((1, 1), None, false, None);
+        let shared = Arc::new(Shared::new(None, setup(true, CanvasSetup::Fixed { size: (320, 180), scale: false }), composition.clone()));
+        shared.set_vertical(Some(VerticalSetup { size: (36, 64), composition }));
+        let mut sink = Sink::new(Flags { shared: shared.clone() });
+        if let Err(e) = sink.frame(&device, &context, &solid(&device, (320, 180), [255, 0, 0, 255])) {
+            return eprintln!("skipped, no encoder here: {e}");
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !shared.encoder_ready.load(Ordering::Acquire) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(shared.encoder_ready.load(Ordering::Acquire), "the main encoder did not start");
+        thread::sleep(Duration::from_millis(200));
+        let before = shared.clock.elapsed();
+        let settings = EncoderSettings {
+            output: (36, 64),
+            fps: 30,
+            bitrate: 500_000,
+            cbr: true,
+            keyframe_secs: 2,
+            audio_tracks: 0,
+            audio_bitrate: 128_000,
+            video: crate::capture::VideoChoice { codec: crate::config::VideoCodec::H264, ..Default::default() },
+        };
+        shared.start_vertical_encoder(settings).unwrap();
+        thread::sleep(Duration::from_millis(300));
+        let (encoded, lagged) = shared.vertical.lock().unwrap().as_ref().and_then(|v| v.encoder.as_ref().map(Encoder::stats)).unwrap();
+        let elapsed = shared.clock.elapsed();
+        assert!(elapsed >= before + Duration::from_millis(250), "the clock was restarted: {before:?} then {elapsed:?}");
+        assert!(encoded > 0, "the vertical encoder made no frame");
+        // Its frames start where it joined: the time before is neither encoded nor counted as
+        // frames it fell behind on.
+        let since_joined = ((elapsed - before).as_secs_f64() * 30.0).ceil() as u64;
+        assert!(encoded + lagged <= since_joined + 2, "{encoded} encoded and {lagged} lagged in {since_joined} frames");
+        assert!(shared.vertical_outputs().is_some());
+        shared.stop_vertical_encoder();
+        assert!(shared.vertical_outputs().is_none());
         let encoder = shared.encoder.lock().unwrap().take().unwrap();
         let _ = encoder.finish();
     }

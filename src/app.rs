@@ -1485,9 +1485,7 @@ impl App {
         let mixer = (!inputs.is_empty()).then(|| {
             let shared = session.shared.clone();
             Mixer::start(inputs, tracks, shared.encoder_ready.clone(), shared.clock.clone(), move |pcm| {
-                if let Some(enc) = shared.encoder.lock().unwrap().as_ref() {
-                    enc.push_audio(pcm);
-                }
+                shared.push_audio(pcm);
             })
         });
         self.rec = RecState::Active { session: Box::new(session), mixer, recording: None, replay: false, stream: None, extras: Vec::new(), encoding };

@@ -170,9 +170,7 @@ fn selftest(args: &[String]) -> Result<(), String> {
         shared.encoder_ready.clone(),
         shared.clock.clone(),
         move |pcm| {
-            if let Some(enc) = shared.encoder.lock().unwrap().as_ref() {
-                enc.push_audio(pcm);
-            }
+            shared.push_audio(pcm);
         },
     );
     let third = Duration::from_secs_f64(seconds / 3.0);

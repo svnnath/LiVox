@@ -318,6 +318,7 @@ fn create_canvas(device: &ID3D11Device, stage: Arc<Stage>, output: (u32, u32)) -
 fn produce_frames(inner: &Inner) {
     let fps = inner.fps;
     let mut n = 0u64;
+    let mut first = true;
     while !inner.stop.load(Ordering::Acquire) {
         let now = inner.clock.elapsed();
         let due = Duration::from_nanos(n * 1_000_000_000 / fps);
@@ -325,12 +326,16 @@ fn produce_frames(inner: &Inner) {
             thread::sleep(due.saturating_sub(now).clamp(Duration::from_millis(1), Duration::from_millis(5)));
             continue;
         }
-        // Descheduled for more than a frame: skip ahead rather than drift from real time.
+        // Descheduled for more than a frame: skip ahead rather than drift from real time. An
+        // encoder joining a running clock starts at its frame: the time before is not lag.
         let current = (now.as_nanos() * fps as u128 / 1_000_000_000) as u64;
         if current > n + 1 {
-            inner.lagged.fetch_add(current - n, Ordering::Relaxed);
+            if !first {
+                inner.lagged.fetch_add(current - n, Ordering::Relaxed);
+            }
             n = current;
         }
+        first = false;
         let (slot, dropped) = inner.queue.lock().unwrap().free_slot();
         inner.lagged.fetch_add(dropped, Ordering::Relaxed);
         if let Err(e) = inner.canvas.snapshot(slot) {
@@ -403,9 +408,13 @@ fn next_frame(inner: &Inner) -> Option<(u64, usize)> {
 fn encode_video(inner: &Inner, h264: Com<VideoEncoder>) {
     let h264 = h264.0;
     let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-    // Time starts now, so encoder start-up is not counted as lag.
-    inner.clock.restart();
-    inner.started.store(true, Ordering::Release);
+    // Time starts now, so encoder start-up is not counted as lag; an encoder joining a session
+    // whose clock already runs (the vertical canvas's) keeps it, or the others' timestamps would
+    // jump back.
+    if !inner.started.load(Ordering::Acquire) {
+        inner.clock.restart();
+        inner.started.store(true, Ordering::Release);
+    }
     let fps = inner.fps as i64;
     let mut draining = false;
     loop {

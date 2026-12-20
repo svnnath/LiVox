@@ -87,6 +87,13 @@ impl Shared {
             repaint,
         }
     }
+
+    /// The mixer's PCM, a block per track, to the encoder (there is no vertical one on Linux).
+    pub fn push_audio(&self, pcm: Vec<Vec<u8>>) {
+        if let Some(encoder) = self.encoder.lock().unwrap().as_ref() {
+            encoder.push_audio(pcm);
+        }
+    }
 }
 
 /// What the capture pipeline does with each frame.
@@ -357,6 +364,29 @@ impl Session {
     /// Layers are drawn by the Windows compositor only; the Linux recording shows the capture and
     /// the webcam.
     pub fn set_composition(&self, _composition: crate::scene::Composition, _fade: Option<Duration>) {}
+
+    /// The vertical canvas is drawn by the Windows compositor only.
+    #[allow(dead_code)]
+    pub fn set_vertical(&self, _setup: Option<crate::capture::VerticalSetup>) {}
+
+    #[allow(dead_code)]
+    pub fn set_vertical_composition(&self, _composition: crate::scene::Composition, _fade: Option<Duration>) {}
+
+    #[allow(dead_code)]
+    pub fn start_vertical_encoder(&self, _settings: EncoderSettings) -> Result<(), String> {
+        Err(tr!("todavía no disponible en Linux", "not available on Linux yet").to_owned())
+    }
+
+    #[allow(dead_code)]
+    pub fn stop_vertical_encoder(&self) {}
+
+    #[allow(dead_code)]
+    pub fn vertical_outputs(&self) -> Option<Arc<Mutex<Outputs>>> {
+        None
+    }
+
+    #[allow(dead_code)]
+    pub fn set_preview_vertical(&self, _on: bool) {}
 
     /// Moves the webcam (dragged on the preview).
     pub fn set_webcam_place(&self, place: crate::camera::Place) {
