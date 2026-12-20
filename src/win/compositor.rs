@@ -698,6 +698,25 @@ impl Compositor {
         self.dirty = true;
     }
 
+    /// The textures of the capture and webcam pictures shown now, to show on another canvas.
+    pub fn pictures(&self) -> (Option<ID3D11Texture2D>, Option<ID3D11Texture2D>) {
+        (self.capture.as_ref().map(|c| c.texture.clone()), self.camera.as_ref().map(|c| c.texture.clone()))
+    }
+
+    /// A webcam picture already on this compositor's device (another canvas's).
+    fn set_camera_texture(&mut self, source: &ID3D11Texture2D) -> Result<()> {
+        let mut desc = D3D11_TEXTURE2D_DESC::default();
+        unsafe { source.GetDesc(&mut desc) };
+        let size = (desc.Width, desc.Height);
+        if self.camera.as_ref().is_none_or(|c| c.size != size) {
+            self.camera = Some(layer(&self.device, size, desc.Format, None)?);
+        }
+        let texture = &self.camera.as_ref().expect("set above").texture;
+        unsafe { self.context.CopyResource(texture, source) };
+        self.dirty = true;
+        Ok(())
+    }
+
     /// What to draw from now on. The pictures of images and texts new to it go to the GPU now;
     /// those no longer drawn are let go.
     pub fn set_composition(&mut self, composition: Composition) -> Result<()> {
@@ -1527,6 +1546,27 @@ impl Stage {
 
     pub fn clear_camera(&self) {
         self.lock().clear_camera();
+        self.changed();
+    }
+
+    /// Shows the capture and webcam pictures `from` shows now: a canvas made beside it, which
+    /// would otherwise wait for the next pictures (none come while the screen is still). Only
+    /// between canvases on one device.
+    pub fn copy_pictures(&self, from: &Stage) {
+        if from.device.as_raw() != self.device.as_raw() {
+            return;
+        }
+        // One compositor locked at a time.
+        let (capture, camera) = from.lock().pictures();
+        {
+            let mut comp = self.lock();
+            if let Some(capture) = capture {
+                let _ = comp.set_capture(&capture);
+            }
+            if let Some(camera) = camera {
+                let _ = comp.set_camera_texture(&camera);
+            }
+        }
         self.changed();
     }
 

@@ -143,6 +143,8 @@ struct Setup {
 /// where that encoder's packets go.
 struct VerticalOutputState {
     stage: Arc<Stage>,
+    /// The main stage it was made beside: made again beside a new one.
+    beside: std::sync::Weak<Stage>,
     encoder: Option<Encoder>,
     outputs: Arc<Mutex<Outputs>>,
 }
@@ -218,7 +220,7 @@ impl Shared {
         let stage = self.main_stage_for(device, capture)?;
         // A vertical canvas asked for before there was a main one is made now, beside it. One
         // that cannot be made leaves the main canvas going (starting its encoder says so).
-        self.make_vertical(&stage.device);
+        self.make_vertical(&stage);
         Ok(stage)
     }
 
@@ -345,7 +347,7 @@ impl Shared {
     /// another size, it is made again (its encoder stopped); at the same size it only takes the
     /// new composition.
     pub fn set_vertical(&self, setup: Option<VerticalSetup>) {
-        let device = self.stage.lock().unwrap().as_ref().map(|s| s.device.clone());
+        let main = self.stage.lock().unwrap().clone();
         let (kept, dropped) = {
             let mut wanted = self.vertical_setup.lock().unwrap();
             let mut vertical = self.vertical.lock().unwrap();
@@ -364,26 +366,37 @@ impl Shared {
         if let Some(old) = dropped {
             Self::stop_encoder_of(old);
         }
-        if let Some(device) = device {
-            self.make_vertical(&device);
+        if let Some(main) = main {
+            self.make_vertical(&main);
         }
     }
 
-    /// Makes the vertical stage on `device` if one is asked for and there is none yet.
-    fn make_vertical(&self, device: &ID3D11Device) {
+    /// Makes the vertical stage on `main`'s device, showing its pictures, if one is asked for and
+    /// there is none yet, or made again if `main` is a new main stage (a region chosen while
+    /// nothing records). One whose encoder runs is kept: the main stage is not made again then
+    /// in a recording session, and pictures still reach it from another device.
+    fn make_vertical(&self, main: &Arc<Stage>) {
         let mut wanted = self.vertical_setup.lock().unwrap();
         let Some(setup) = wanted.as_ref() else { return };
         let mut vertical = self.vertical.lock().unwrap();
-        if vertical.is_some() {
+        if let Some(v) = vertical.as_ref()
+            && (std::ptr::eq(v.beside.as_ptr(), Arc::as_ptr(main)) || v.encoder.is_some())
+        {
             return;
         }
-        match Stage::new(device, setup.size) {
+        match Stage::new(&main.device, setup.size) {
             Ok(stage) => {
                 stage.set_composition(setup.composition.clone().on_canvas(setup.size));
-                *vertical = Some(VerticalOutputState { stage: Arc::new(stage), encoder: None, outputs: Arc::default() });
+                // The picture of now at once, not black until the screen next changes.
+                stage.copy_pictures(main);
+                let outputs = vertical.take().map(|v| v.outputs).unwrap_or_default();
+                *vertical = Some(VerticalOutputState { stage: Arc::new(stage), beside: Arc::downgrade(main), encoder: None, outputs });
             }
             // Not tried again with every picture: starting its encoder says there is none.
-            Err(_) => *wanted = None,
+            Err(_) => {
+                *wanted = None;
+                *vertical = None;
+            }
         }
     }
 
@@ -1464,6 +1477,50 @@ mod tests {
     }
 
     #[test]
+    fn a_vertical_canvas_made_while_capturing_shows_the_picture_of_now() {
+        let Ok((device, context)) = create_d3d_device() else {
+            return eprintln!("skipped, no D3D11 device");
+        };
+        let composition = Composition::capture_only((1, 1), None, false, None);
+        let shared = Arc::new(Shared::new(None, setup(false, CanvasSetup::Fixed { size: (64, 36), scale: false }), composition.clone()));
+        let mut sink = Sink::new(Flags { shared: shared.clone() });
+        sink.frame(&device, &context, &solid(&device, (64, 36), [255, 0, 0, 255])).unwrap();
+        shared.push_camera(&CameraFrame { width: 4, height: 4, bgra: [0, 255, 0, 255].repeat(16) });
+        // Asked for while the screen is still: no other picture comes.
+        shared.set_vertical(Some(VerticalSetup { size: (36, 64), composition }));
+        let vertical = shared.vertical_stage().unwrap();
+        assert_eq!(middle(&vertical), [255, 0, 0, 255]);
+        let main = shared.stage.lock().unwrap().clone().unwrap();
+        let (main_comp, vertical_comp) = (main.lock().pictures(), vertical.lock().pictures());
+        assert!(main_comp.1.is_some() && vertical_comp.1.is_some(), "the webcam picture is on the new canvas too");
+    }
+
+    #[test]
+    fn the_vertical_canvas_follows_a_main_canvas_made_again() {
+        let Ok((device, context)) = create_d3d_device() else {
+            return eprintln!("skipped, no D3D11 device");
+        };
+        let composition = Composition::capture_only((1, 1), None, false, None);
+        // Nothing records: the canvas follows the source's size, made again when it changes.
+        let shared = Arc::new(Shared::new(None, setup(false, CanvasSetup::FromSource), composition.clone()));
+        shared.set_vertical(Some(VerticalSetup { size: (36, 64), composition }));
+        let mut sink = Sink::new(Flags { shared: shared.clone() });
+        sink.frame(&device, &context, &solid(&device, (64, 36), [255, 0, 0, 255])).unwrap();
+        let first = shared.vertical_stage().unwrap();
+        // Another screen, of another size, on another device.
+        let (other, other_context) = create_d3d_device().unwrap();
+        sink.frame(&other, &other_context, &solid(&other, (128, 72), [0, 0, 255, 255])).unwrap();
+        let main = shared.stage.lock().unwrap().clone().unwrap();
+        assert_eq!(main.size, (128, 72));
+        assert_eq!(main.device.as_raw(), other.as_raw());
+        let vertical = shared.vertical_stage().unwrap();
+        assert!(!Arc::ptr_eq(&vertical, &first), "made again beside the new main canvas");
+        assert_eq!(vertical.device.as_raw(), main.device.as_raw());
+        assert_eq!(vertical.size, (36, 64));
+        assert_eq!(middle(&vertical), [0, 0, 255, 255]);
+    }
+
+    #[test]
     fn a_second_encoder_joins_the_running_clock() {
         let Ok((device, context)) = create_d3d_device() else {
             return eprintln!("skipped, no D3D11 device");
@@ -1494,9 +1551,16 @@ mod tests {
         };
         shared.start_vertical_encoder(settings).unwrap();
         thread::sleep(Duration::from_millis(300));
-        let (encoded, lagged) = shared.vertical.lock().unwrap().as_ref().and_then(|v| v.encoder.as_ref().map(Encoder::stats)).unwrap();
         let elapsed = shared.clock.elapsed();
         assert!(elapsed >= before + Duration::from_millis(250), "the clock was restarted: {before:?} then {elapsed:?}");
+        // Its first frames can take a while with other tests on the GPU.
+        let stats = || shared.vertical.lock().unwrap().as_ref().and_then(|v| v.encoder.as_ref().map(Encoder::stats)).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while stats().0 == 0 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        let (encoded, lagged) = stats();
+        let elapsed = shared.clock.elapsed();
         assert!(encoded > 0, "the vertical encoder made no frame");
         // Its frames start where it joined: the time before is neither encoded nor counted as
         // frames it fell behind on.
