@@ -1184,6 +1184,18 @@ impl Session {
         self.shared.preview_vertical.store(on, Ordering::Relaxed);
     }
 
+    /// Whether the session's main canvas is vertical (Settings › Video › Canvas as it was when
+    /// the session started): a session that encodes keeps its canvas until it stops.
+    pub fn main_canvas_vertical(&self) -> bool {
+        matches!(self.shared.setup.canvas, CanvasSetup::Fixed { size: (w, h), scale: false } if h > w)
+    }
+
+    /// Whether the vertical canvas asked for is still wanted: false once it could not be made
+    /// (it is not tried again until asked for again).
+    pub fn vertical_asked(&self) -> bool {
+        self.shared.vertical_setup.lock().unwrap().is_some()
+    }
+
     /// The canvas size, once the canvas exists.
     pub fn canvas_size(&self) -> Option<(u32, u32)> {
         self.shared.stage.lock().unwrap().as_ref().map(|s| s.size)

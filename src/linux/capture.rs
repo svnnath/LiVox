@@ -381,6 +381,18 @@ impl Session {
         false
     }
 
+    /// One canvas: the one the settings say.
+    #[allow(dead_code)]
+    pub fn main_canvas_vertical(&self) -> bool {
+        false
+    }
+
+    /// Never asked for, so never given up.
+    #[allow(dead_code)]
+    pub fn vertical_asked(&self) -> bool {
+        true
+    }
+
     pub fn vertical_outputs(&self) -> Option<Arc<Mutex<Outputs>>> {
         None
     }

@@ -267,13 +267,13 @@ impl App {
     /// Whether the session draws the vertical canvas: there is one, and it is shown or streamed
     /// (or about to be).
     pub(super) fn vertical_wanted(&self) -> bool {
-        let streamed = self.vertical_streamed() || self.stream_ui.vertical_starting;
-        self.second_canvas_size().is_some() && (self.config.preview_tab == PreviewTab::Vertical || streamed)
+        self.second_canvas_size().is_some() && (self.config.preview_tab == PreviewTab::Vertical || self.vertical_streamed())
     }
 
-    /// Whether stream targets are sent the vertical canvas, or wait for it.
+    /// Whether stream targets are sent the vertical canvas, wait for it, or are being started on
+    /// it (their encoder is made at the size it is drawn at).
     fn vertical_streamed(&self) -> bool {
-        matches!(self.rec, RecState::Active { vertical_live: true, .. }) || !self.stream_ui.vertical_held.is_empty()
+        matches!(self.rec, RecState::Active { vertical_live: true, .. }) || !self.stream_ui.vertical_held.is_empty() || self.stream_ui.vertical_starting
     }
 
     /// The vertical canvas's size: the settings' (none with the main canvas vertical), except
@@ -302,6 +302,10 @@ impl App {
             return;
         };
         session.set_preview_vertical(shown);
+        // It could not be made (asked for before the first picture): asked for again now.
+        if self.scene_ui.pushed_vertical.is_some() && !session.vertical_asked() {
+            self.scene_ui.pushed_vertical = None;
+        }
         if !self.vertical_wanted() {
             if self.scene_ui.pushed_vertical.take().is_some()
                 && let Some(session) = self.shown_session()
@@ -323,6 +327,12 @@ impl App {
             } else {
                 // Made, or made again at its new size.
                 session.set_vertical(Some(VerticalSetup { size: composition.canvas, composition: composition.clone() }));
+                // It could not be: said, and tried again with the next change, not taken as made
+                // (the Vertical tab would show the landscape picture with nothing said).
+                if !session.vertical_asked() {
+                    let why = stream_ui::vertical_error(tr!("no se pudo crear el lienzo vertical", "the vertical canvas could not be made"));
+                    return self.set_status(why, None, true);
+                }
             }
         }
         self.scene_ui.pushed_vertical = Some(composition);

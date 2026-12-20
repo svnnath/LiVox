@@ -55,11 +55,18 @@ pub(super) fn route(one_canvas: bool, canvas: TargetCanvas) -> TargetCanvas {
     if one_canvas { TargetCanvas::Main } else { canvas }
 }
 
-/// The size of the vertical canvas drawn beside the main one: the settings' (`vertical`, none
-/// with the main canvas vertical), on Windows only, whose compositor draws it (the Linux
-/// recording has one canvas).
-pub(super) fn second_canvas(windows: bool, vertical: Option<(u32, u32)>) -> Option<(u32, u32)> {
-    vertical.filter(|_| windows)
+/// The size of the vertical canvas drawn beside the main one: the settings', on Windows only,
+/// whose compositor draws it (the Linux recording has one canvas), and none when the main canvas
+/// is vertical: the running session's (`session_main_vertical`), which keeps its canvas while it
+/// encodes (a change in Settings applies to the next session, so a live keeps its vertical
+/// output), else the settings'.
+pub(super) fn second_canvas(windows: bool, session_main_vertical: Option<bool>, config: &Config) -> Option<(u32, u32)> {
+    match session_main_vertical {
+        _ if !windows => None,
+        Some(true) => None,
+        Some(false) => config.vertical_output.size.size(),
+        None => config.vertical_size(),
+    }
 }
 
 /// Whether some of the targets asking for `canvases` is sent the main canvas (`route`).
@@ -154,7 +161,7 @@ fn feed(session: &Session, canvas: TargetCanvas, id: u64, sink: StreamSink, dela
 }
 
 /// "Vertical output: …".
-fn vertical_error(e: impl std::fmt::Display) -> String {
+pub(super) fn vertical_error(e: impl std::fmt::Display) -> String {
     tr!("Salida vertical: {}", "Vertical output: {}", e)
 }
 
@@ -233,7 +240,7 @@ impl App {
     /// The size of the vertical canvas beside the main one (`second_canvas`); none when there is
     /// only the main one.
     pub(super) fn second_canvas_size(&self) -> Option<(u32, u32)> {
-        second_canvas(cfg!(windows), self.config.vertical_size())
+        second_canvas(cfg!(windows), self.active_session().map(Session::main_canvas_vertical), &self.config)
     }
 
     /// Whether there is only the main canvas: every target is sent it.
@@ -367,7 +374,6 @@ impl App {
         let error = plan.error.as_ref().map(vertical_error);
         for (id, sink) in held {
             match plan.now.iter().find(|(other, _)| *other == id) {
-                // The main canvas turned vertical meanwhile: fed that one.
                 Some(&(_, canvas)) => self.place_target(id, canvas, sink),
                 None => self.fail_target(id, error.clone().unwrap_or_default()),
             }
@@ -468,8 +474,9 @@ impl App {
     }
 
     /// The vertical encoder of the stream failed: its targets fail ("Vertical output: …"), the
-    /// others go on. Or it stopped under them (the main canvas turned vertical in Settings): they
-    /// start again, on the canvas they are sent now.
+    /// others go on. Or it stopped under them: they start again, on the canvas they are sent now.
+    /// (The main canvas turned vertical in Settings does not stop it: the session keeps its
+    /// canvases until it stops.)
     fn vertical_upkeep(&mut self, ctx: &egui::Context) {
         let RecState::Active { session, extras, vertical_live, .. } = &mut self.rec else { return };
         if !*vertical_live {
@@ -1045,11 +1052,47 @@ mod tests {
     fn linux_has_no_second_canvas() {
         // A TikTok target (set to Vertical) on Linux, with the landscape main canvas: no vertical
         // canvas there, so it is sent the main one, as before.
-        assert_eq!(second_canvas(false, Some((1080, 1920))), None);
-        assert_eq!(second_canvas(true, Some((1080, 1920))), Some((1080, 1920)));
-        assert_eq!(second_canvas(true, None), None, "the main canvas is vertical");
-        let one_canvas = second_canvas(false, Some((1080, 1920))).is_none();
+        let config = Config::default();
+        assert_eq!(second_canvas(false, None, &config), None);
+        assert_eq!(second_canvas(false, Some(false), &config), None);
+        assert_eq!(second_canvas(true, None, &config), Some((1080, 1920)));
+        let mut vertical_main = Config::default();
+        vertical_main.canvas = crate::scene::CanvasMode::Vertical720;
+        assert_eq!(second_canvas(true, None, &vertical_main), None, "the main canvas is vertical");
+        let one_canvas = second_canvas(false, None, &config).is_none();
         assert_eq!(route(one_canvas, TargetCanvas::Vertical), TargetCanvas::Main);
+    }
+
+    #[test]
+    fn a_main_canvas_turned_vertical_mid_live_applies_to_the_next_session() {
+        // Settings › Video › Canvas turned vertical while a live runs: the session's main canvas
+        // stays landscape while it encodes, so its vertical output stays, and vertical targets
+        // (retried, reconnected) are still sent it, not a 16:9 picture.
+        let mut vertical_main = Config::default();
+        vertical_main.canvas = crate::scene::CanvasMode::Vertical720;
+        assert_eq!(second_canvas(true, Some(false), &vertical_main), Some((1080, 1920)));
+        let one_canvas = second_canvas(true, Some(false), &vertical_main).is_none();
+        assert_eq!(route(one_canvas, TargetCanvas::Vertical), TargetCanvas::Vertical);
+        // The next session is made vertical: one canvas then.
+        assert_eq!(second_canvas(true, Some(true), &vertical_main), None);
+        assert_eq!(second_canvas(true, Some(true), &Config::default()), None, "a vertical session's canvas, whatever the settings say now");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn vertical_targets_being_started_are_encoded_at_the_size_drawn() {
+        use crate::scene::{CanvasMode, Composition};
+        let mut app = super::super::tests::test_app();
+        // Drawn at 720 × 1280 for targets that wait for the source's first picture; the setting
+        // changed to 1080 × 1920 meanwhile (it applies when the live stops).
+        app.scene_ui.pushed_vertical = Some(Composition { canvas: (720, 1280), layers: Vec::new() });
+        app.config.vertical_output.size = CanvasMode::Vertical1080;
+        // Released (`release_vertical_held`): no longer held, being started.
+        app.stream_ui.vertical_starting = true;
+        assert_eq!(app.vertical_canvas(), Some((720, 1280)));
+        assert_eq!(app.vertical_encoder_settings().output, (720, 1280));
+        app.stream_ui.vertical_starting = false;
+        assert_eq!(app.vertical_canvas(), Some((1080, 1920)), "nothing streamed: the settings' size");
     }
 
     #[test]
