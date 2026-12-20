@@ -789,4 +789,8 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Landscape", "Querformat"),
     ("Vertical", "Hochformat"),
     ("Layers are placed on the Landscape tab.", "Ebenen werden im Tab Querformat platziert."),
+    ("Vertical output: {}", "Hochformat-Ausgabe: {}"),
+    ("the vertical encoder is not running", "der Hochformat-Encoder läuft nicht"),
+    ("the vertical canvas could not be made", "die Hochformat-Leinwand konnte nicht erstellt werden"),
+    ("the vertical canvas changed while its encoder started", "die Hochformat-Leinwand hat sich beim Starten ihres Encoders geändert"),
 ];

@@ -742,4 +742,8 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Landscape", "Lanskap"),
     ("Vertical", "Vertikal"),
     ("Layers are placed on the Landscape tab.", "Lapisan diatur di tab Lanskap."),
+    ("Vertical output: {}", "Output vertikal: {}"),
+    ("the vertical encoder is not running", "encoder vertikal tidak berjalan"),
+    ("the vertical canvas could not be made", "kanvas vertikal tidak dapat dibuat"),
+    ("the vertical canvas changed while its encoder started", "kanvas vertikal berubah saat encodernya dimulai"),
 ];

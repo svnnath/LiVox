@@ -416,31 +416,50 @@ impl Shared {
     /// Starts the vertical canvas's encoder, on the session's running clock; one already running
     /// goes on.
     fn start_vertical_encoder(&self, settings: EncoderSettings) -> Result<(), String> {
-        let no_canvas = || tr!("todavía no hay imagen de la fuente", "there is no image from the source yet").to_owned();
-        let (stage, outputs) = {
-            let vertical = self.vertical.lock().unwrap();
-            let v = vertical.as_ref().ok_or_else(no_canvas)?;
-            if v.encoder.is_some() {
-                return Ok(());
-            }
-            (v.stage.clone(), v.outputs.clone())
+        let found = self.vertical.lock().unwrap().as_ref().map(|v| (v.stage.clone(), v.outputs.clone(), v.encoder.is_some()));
+        let (stage, outputs) = match found {
+            Some((_, _, true)) => return Ok(()),
+            Some((stage, outputs, false)) => (stage, outputs),
+            None => return Err(self.no_vertical_canvas()),
         };
         // Made outside the lock, as the main one: starting a hardware encoder can take a moment.
         let encoder = Encoder::new(stage.clone(), settings, self.clock.clone(), self.encoder_ready.clone(), outputs)?;
         let mut vertical = self.vertical.lock().unwrap();
-        match vertical.as_mut() {
+        let remade = match vertical.as_mut() {
             Some(v) if Arc::ptr_eq(&v.stage, &stage) && v.encoder.is_none() => {
                 v.encoder = Some(encoder);
                 drop(vertical);
                 // Motion blur "only while recording" shows on it now.
                 stage.set_output_active(true);
-                Ok(())
+                return Ok(());
             }
             // Started meanwhile elsewhere: that one goes on.
-            Some(v) if Arc::ptr_eq(&v.stage, &stage) => Ok(()),
-            // The canvas went (or was made again) meanwhile.
-            _ => Err(no_canvas()),
+            Some(v) if Arc::ptr_eq(&v.stage, &stage) => return Ok(()),
+            // Made again meanwhile (another size), or gone.
+            other => other.is_some(),
+        };
+        drop(vertical);
+        Err(if remade {
+            tr!("el lienzo vertical cambió mientras se iniciaba su codificador", "the vertical canvas changed while its encoder started").to_owned()
+        } else {
+            self.no_vertical_canvas()
+        })
+    }
+
+    /// Why there is no vertical canvas to encode: no picture yet to make it beside, or it could
+    /// not be made.
+    fn no_vertical_canvas(&self) -> String {
+        if self.vertical_canvas_pending() {
+            tr!("todavía no hay imagen de la fuente", "there is no image from the source yet").to_owned()
+        } else {
+            tr!("no se pudo crear el lienzo vertical", "the vertical canvas could not be made").to_owned()
         }
+    }
+
+    /// Whether a vertical canvas is asked for and waits for the main one (no picture yet).
+    fn vertical_canvas_pending(&self) -> bool {
+        let wanted = self.vertical_setup.lock().unwrap();
+        wanted.is_some() && self.vertical.lock().unwrap().is_none()
     }
 
     /// Stops the vertical canvas's encoder, if it runs; its streams are let go.
@@ -1125,22 +1144,22 @@ impl Session {
     }
 
     /// Starts the vertical canvas's encoder on the running clock; `Ok` if it already runs.
-    // Called by the app from Task 5 (stream targets on the vertical canvas) on.
-    #[allow(dead_code)]
     pub fn start_vertical_encoder(&self, settings: EncoderSettings) -> Result<(), String> {
         self.shared.start_vertical_encoder(settings)
     }
 
     /// Stops the vertical canvas's encoder; its streams are let go.
-    // Called by the app from Task 5 on.
-    #[allow(dead_code)]
     pub fn stop_vertical_encoder(&self) {
         self.shared.stop_vertical_encoder();
     }
 
+    /// Whether the vertical canvas asked for waits for the source's first picture: starting its
+    /// encoder can only be tried once it does not.
+    pub fn vertical_canvas_pending(&self) -> bool {
+        self.shared.vertical_canvas_pending()
+    }
+
     /// Where the vertical encoder's packets go (the stream sinks), while it runs.
-    // Called by the app from Task 5 on.
-    #[allow(dead_code)]
     pub fn vertical_outputs(&self) -> Option<Arc<Mutex<Outputs>>> {
         self.shared.vertical_outputs()
     }

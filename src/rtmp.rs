@@ -481,6 +481,14 @@ impl StreamClient {
         )
     }
 
+    /// A target that could not start, shown as failed with `reason`: no connection is made.
+    pub fn failed(reason: String) -> Self {
+        let (tx, _) = mpsc::sync_channel(1);
+        let shared = Arc::new(SharedStatus::new());
+        shared.set_state(StreamConnectionState::Failed(reason));
+        Self { tx, stop: Arc::new(AtomicBool::new(true)), shared, worker: None }
+    }
+
     pub fn status(&self) -> StreamStatus {
         self.shared.snapshot()
     }

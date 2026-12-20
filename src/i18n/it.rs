@@ -792,4 +792,8 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Landscape", "Orizzontale"),
     ("Vertical", "Verticale"),
     ("Layers are placed on the Landscape tab.", "I livelli si posizionano nella scheda Orizzontale."),
+    ("Vertical output: {}", "Uscita verticale: {}"),
+    ("the vertical encoder is not running", "l’encoder verticale non è in funzione"),
+    ("the vertical canvas could not be made", "impossibile creare la tela verticale"),
+    ("the vertical canvas changed while its encoder started", "la tela verticale è cambiata mentre il suo encoder si avviava"),
 ];

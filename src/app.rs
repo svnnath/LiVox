@@ -43,7 +43,7 @@ use crate::tray::{Tray, TrayCommand, TrayState};
 use crate::update::{self, Release};
 use audio_ui::{ChannelId, ChannelMeter};
 use scene_ui::{SCENE_HOTKEY_IDS, SceneUi};
-use stream_ui::{LiveTarget, StreamUi};
+use stream_ui::{LiveTarget, StreamUi, end_vertical};
 use theme::*;
 
 const DOCK_HEIGHT: f32 = 256.0;
@@ -1197,16 +1197,13 @@ impl App {
             return;
         }
         let server = self.config.stream.effective_server();
-        let target = match parse_rtmp_url(&server, &self.config.stream.key) {
-            Ok(target) => target,
-            Err(e) => {
-                self.set_status(e, None, true);
-                if self.settings.is_none() {
-                    self.open_settings_page(SettingsPage::Stream);
-                }
-                return;
+        if let Err(e) = parse_rtmp_url(&server, &self.config.stream.key) {
+            self.set_status(e, None, true);
+            if self.settings.is_none() {
+                self.open_settings_page(SettingsPage::Stream);
             }
-        };
+            return;
+        }
         // A recording or replay buffer running with its own settings (VBR at 24 Mbps, say) would
         // be sent to the server as it is: never silently.
         if let Some(conflict) = self.active_stream_conflict() {
@@ -1215,26 +1212,29 @@ impl App {
         if !self.start_session(ctx, true) {
             return;
         }
-        let Some(meta) = self.stream_meta() else { return };
         let delay = self.config.stream.delay();
-        let RecState::Active { session, stream, .. } = &mut self.rec else { return };
-        let (client, sink) = StreamClient::start(target, meta, self.config.stream.auto_reconnect, Some(ctx.clone()));
-        let added = {
-            let mut outputs = session.shared.outputs.lock().unwrap();
-            // Before the first target joins: one delay for every target.
-            outputs.set_stream_delay(delay);
-            outputs.add_stream(0, sink)
-        };
-        if !added {
-            // HEVC or AV1 never goes into FLV (`stream_conflict` keeps sessions from getting here).
-            thread::spawn(move || client.stop());
-            return self.set_status(stream_ui::not_streamable(), None, true);
-        }
-        *stream = Some(client);
+        let RecState::Active { session, .. } = &self.rec else { return };
+        // Before the first target joins: one delay for every target (the vertical encoder's is
+        // set as it starts).
+        session.shared.outputs.lock().unwrap().set_stream_delay(delay);
         self.status = None;
         self.stream_ui.primary_error = None;
-        // The other targets of the live, each on its own connection.
-        self.start_extra_targets(ctx);
+        // Every target of the live, each on its own connection and the canvas it asks for.
+        let extras = self.config.stream.extra_targets.iter().filter(|t| t.enabled).map(|t| t.id);
+        let ids: Vec<u64> = std::iter::once(stream_ui::PRIMARY).chain(extras).collect();
+        self.launch_targets(ctx, &ids);
+        if !self.is_streaming() {
+            return;
+        }
+        // Nothing sends (the only targets could not start): the stream ends at once, saying why.
+        if self.nothing_live() {
+            let why = self.status.take();
+            self.finish_stop_streaming(ctx);
+            if why.is_some() {
+                self.status = why;
+            }
+            return;
+        }
         if stream_ui::auto_record_on_stream_start(self.config.auto_record_when_streaming, self.is_recording()) {
             self.start_recording(ctx);
             self.stream_ui.auto_recording = self.is_recording();
@@ -1246,7 +1246,7 @@ impl App {
     fn stream_meta(&self) -> Option<StreamMeta> {
         let RecState::Active { session, encoding, .. } = &self.rec else { return None };
         let (width, height) = self.output_size(session);
-        let has_audio = self.system.is_some() || self.mic.is_some() || !self.app_inputs.is_empty() || self.phone_input().is_some();
+        let has_audio = self.has_audio_inputs();
         Some(StreamMeta {
             width,
             height,
@@ -1257,6 +1257,12 @@ impl App {
         })
     }
 
+    /// Whether there is some audio to mix: the system's, the mic's, an application's or the
+    /// phone's.
+    fn has_audio_inputs(&self) -> bool {
+        self.system.is_some() || self.mic.is_some() || !self.app_inputs.is_empty() || self.phone_input().is_some()
+    }
+
     /// Stop Streaming: with a stream delay holding something, it is still sent at its pace (the
     /// end of the live is not cut off for viewers), and the streams stop once it is out; a second
     /// Stop cuts it short. Otherwise everything stops now.
@@ -1264,8 +1270,11 @@ impl App {
         if self.stream_ui.flushing {
             return self.discard_delay_and_stop(ctx);
         }
-        let RecState::Active { session, stream: Some(_), .. } = &self.rec else { return };
-        if session.shared.outputs.lock().unwrap().start_delay_flush() {
+        if !self.is_streaming() {
+            return;
+        }
+        // The main encoder's delay and the vertical one's.
+        if self.start_delay_flushes() {
             self.stream_ui.flushing = true;
             ctx.request_repaint();
             return;
@@ -1275,9 +1284,7 @@ impl App {
 
     /// Discard Delay & Stop Now.
     fn discard_delay_and_stop(&mut self, ctx: &egui::Context) {
-        if let RecState::Active { session, .. } = &self.rec {
-            session.shared.outputs.lock().unwrap().discard_delay();
-        }
+        self.discard_delays();
         self.finish_stop_streaming(ctx);
     }
 
@@ -1287,15 +1294,20 @@ impl App {
         let tiktok = self.config.stream.service == StreamService::TikTokLive;
         let stop_recording = stream_ui::auto_record_stops_with_stream(self.stream_ui.auto_recording, self.config.keep_recording_when_stream_stops, self.is_recording());
         (self.stream_ui.flushing, self.stream_ui.auto_recording, self.stream_ui.primary_error) = (false, false, None);
-        let RecState::Active { session, recording, replay, stream, extras, .. } = &mut self.rec else { return };
+        self.stream_ui.vertical_held.clear();
+        let RecState::Active { session, recording, replay, stream, extras, vertical_live, .. } = &mut self.rec else { return };
         let Some(client) = stream.take() else { return };
         session.shared.outputs.lock().unwrap().clear_streams();
+        // The vertical encoder ran for the stream only (its streams are let go with it).
+        end_vertical(vertical_live, || session.stop_vertical_encoder());
         let others: Vec<StreamClient> = extras.drain(..).filter_map(|t| t.client).collect();
         thread::spawn(move || {
             client.stop();
             others.into_iter().for_each(StreamClient::stop);
         });
         let last_output = recording.is_none() && !*replay;
+        // Its canvas goes too unless it is shown.
+        self.sync_vertical(None);
         // TikTok keeps the room listed after its ingest disappears: viewers get a frozen
         // frame and can still chat. Ending the stream ends the room as well.
         if tiktok {
@@ -1539,6 +1551,7 @@ impl App {
             return;
         };
         (self.stream_ui.flushing, self.stream_ui.auto_recording, self.stream_ui.primary_error) = (false, false, None);
+        self.stream_ui.vertical_held.clear();
         session.shared.outputs.lock().unwrap().clear_streams();
         let clients: Vec<StreamClient> = stream.into_iter().chain(extras.into_iter().filter_map(|t| t.client)).collect();
         if !clients.is_empty() {

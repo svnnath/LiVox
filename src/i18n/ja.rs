@@ -789,4 +789,8 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Landscape", "横長"),
     ("Vertical", "縦長"),
     ("Layers are placed on the Landscape tab.", "レイヤーは「横長」タブで配置します。"),
+    ("Vertical output: {}", "縦型出力: {}"),
+    ("the vertical encoder is not running", "縦型エンコーダーが動作していません"),
+    ("the vertical canvas could not be made", "縦型キャンバスを作成できませんでした"),
+    ("the vertical canvas changed while its encoder started", "エンコーダーの起動中に縦型キャンバスが変わりました"),
 ];

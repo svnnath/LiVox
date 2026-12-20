@@ -792,4 +792,8 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Landscape", "Paysage"),
     ("Vertical", "Vertical"),
     ("Layers are placed on the Landscape tab.", "Les calques se placent dans l’onglet Paysage."),
+    ("Vertical output: {}", "Sortie verticale : {}"),
+    ("the vertical encoder is not running", "l’encodeur vertical ne tourne pas"),
+    ("the vertical canvas could not be made", "le canevas vertical n’a pas pu être créé"),
+    ("the vertical canvas changed while its encoder started", "le canevas vertical a changé pendant le démarrage de son encodeur"),
 ];

@@ -792,4 +792,8 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Landscape", "Горизонтально"),
     ("Vertical", "Вертикально"),
     ("Layers are placed on the Landscape tab.", "Слои размещаются на вкладке «Горизонтально»."),
+    ("Vertical output: {}", "Вертикальный вывод: {}"),
+    ("the vertical encoder is not running", "вертикальный кодировщик не работает"),
+    ("the vertical canvas could not be made", "не удалось создать вертикальный холст"),
+    ("the vertical canvas changed while its encoder started", "вертикальный холст изменился во время запуска его кодировщика"),
 ];

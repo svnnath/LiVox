@@ -254,7 +254,7 @@ impl App {
     /// What the vertical canvas draws: a copy of the scene shown laid out for it. None when
     /// there is no vertical canvas (the main one is vertical) or while a region is picked.
     pub(super) fn build_vertical_composition(&mut self) -> Option<Composition> {
-        let canvas = self.config.vertical_size()?;
+        let canvas = self.vertical_canvas()?;
         if self.picking_region {
             return None;
         }
@@ -264,10 +264,26 @@ impl App {
         Some(compose(&scene, canvas, &mut self.scene_ui, &self.phone))
     }
 
-    /// Whether the session draws the vertical canvas: there is one, and it is shown or streamed.
+    /// Whether the session draws the vertical canvas: there is one, and it is shown or streamed
+    /// (or about to be).
     pub(super) fn vertical_wanted(&self) -> bool {
-        let live = matches!(self.rec, RecState::Active { vertical_live: true, .. });
-        self.config.vertical_size().is_some() && (self.config.preview_tab == PreviewTab::Vertical || live)
+        let streamed = self.vertical_streamed() || self.stream_ui.vertical_starting;
+        self.config.vertical_size().is_some() && (self.config.preview_tab == PreviewTab::Vertical || streamed)
+    }
+
+    /// Whether stream targets are sent the vertical canvas, or wait for it.
+    fn vertical_streamed(&self) -> bool {
+        matches!(self.rec, RecState::Active { vertical_live: true, .. }) || !self.stream_ui.vertical_held.is_empty()
+    }
+
+    /// The vertical canvas's size: the settings' (none with the main canvas vertical), except
+    /// that one streamed keeps its size until the stream stops (a new one applies then).
+    pub(super) fn vertical_canvas(&self) -> Option<(u32, u32)> {
+        let size = self.config.vertical_size()?;
+        Some(match &self.scene_ui.pushed_vertical {
+            Some(pushed) if self.vertical_streamed() => pushed.canvas,
+            _ => size,
+        })
     }
 
     /// Whether the preview shows the vertical canvas: the Vertical tab, except while a region is

@@ -771,4 +771,8 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Landscape", "橫式"),
     ("Vertical", "直式"),
     ("Layers are placed on the Landscape tab.", "圖層在「橫式」分頁中擺放。"),
+    ("Vertical output: {}", "直式輸出：{}"),
+    ("the vertical encoder is not running", "直式編碼器未執行"),
+    ("the vertical canvas could not be made", "無法建立直式畫布"),
+    ("the vertical canvas changed while its encoder started", "直式畫布在其編碼器啟動時已變更"),
 ];

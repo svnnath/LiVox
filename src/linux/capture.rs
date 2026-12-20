@@ -375,10 +375,12 @@ impl Session {
         Err(tr!("todavía no disponible en Linux", "not available on Linux yet").to_owned())
     }
 
-    #[allow(dead_code)]
     pub fn stop_vertical_encoder(&self) {}
 
-    #[allow(dead_code)]
+    pub fn vertical_canvas_pending(&self) -> bool {
+        false
+    }
+
     pub fn vertical_outputs(&self) -> Option<Arc<Mutex<Outputs>>> {
         None
     }

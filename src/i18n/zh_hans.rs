@@ -771,4 +771,8 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Landscape", "横屏"),
     ("Vertical", "竖屏"),
     ("Layers are placed on the Landscape tab.", "图层在“横屏”标签页中摆放。"),
+    ("Vertical output: {}", "竖屏输出：{}"),
+    ("the vertical encoder is not running", "竖屏编码器未运行"),
+    ("the vertical canvas could not be made", "无法创建竖屏画布"),
+    ("the vertical canvas changed while its encoder started", "竖屏画布在其编码器启动时发生了变化"),
 ];

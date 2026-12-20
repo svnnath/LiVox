@@ -792,4 +792,8 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Landscape", "Poziomo"),
     ("Vertical", "Pionowo"),
     ("Layers are placed on the Landscape tab.", "Warstwy rozmieszcza się na karcie Poziomo."),
+    ("Vertical output: {}", "Wyjście pionowe: {}"),
+    ("the vertical encoder is not running", "koder pionowy nie działa"),
+    ("the vertical canvas could not be made", "nie udało się utworzyć pionowego płótna"),
+    ("the vertical canvas changed while its encoder started", "pionowe płótno zmieniło się podczas uruchamiania jego kodera"),
 ];
