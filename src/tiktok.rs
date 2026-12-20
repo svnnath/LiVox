@@ -10,8 +10,9 @@
 //! origin and TLS session are the ones TikTok expects.
 //!
 //! The LIVE topics (categories) and game tags a room can be created in are TikTok's own lists:
-//! they are read from TikTok in the same signed-in browser profile (`CatalogJob`), never written
-//! here, and kept in `tiktok-categories.json` next to the settings so Settings shows them at once.
+//! Webcast hands them out without a session (`CatalogJob`, a plain HTTPS request), and they are
+//! kept in `tiktok-categories.json` next to the settings so Settings shows them at once. While a
+//! room created here is live, its viewer count is read the same way (`ViewerWatch`).
 //!
 //! The browser work is Windows-only; the app still builds elsewhere with a stub that
 //! reports the feature as unavailable.
@@ -20,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -229,12 +231,44 @@ impl TikTokCatalog {
     }
 
     /// Adds what a TikTok answer (JSON, from `url`) lists: topics and games, each once by id.
-    pub fn merge_json(&mut self, url: &str, body: &str) -> usize {
-        let Ok(value) = serde_json::from_str::<Value>(body) else { return 0 };
-        let before = self.topics.len() + self.games.len();
-        let hint = url.to_ascii_lowercase();
-        walk_catalog(&value, &mut Vec::new(), &hint, self);
-        self.topics.len() + self.games.len() - before
+    /// TikTok's answer to `CATALOG_URL`. The topics are the list TikTok keeps for LIVEs sent from
+    /// another app (`third_party_hashtag`), which is how LiVox streams; failing that, the LIVE
+    /// Studio list, then the general one. The games are `game_tag_list`.
+    pub fn from_hashtag_list(body: &str) -> Result<Self, String> {
+        let value: Value = serde_json::from_str(body).map_err(|_| not_json(body))?;
+        let code = value.get("status_code").and_then(Value::as_i64).unwrap_or(-1);
+        if code != 0 {
+            return Err(format!("TikTok did not send the lists (code {code})."));
+        }
+        let data = value.get("data").unwrap_or(&Value::Null);
+        let list = |key: &str| data.get(key).and_then(Value::as_array).filter(|l| !l.is_empty());
+        let mut catalog = Self::default();
+        let topics = list("third_party_hashtag").or_else(|| list("live_studio_hashtag")).or_else(|| list("hashtag"));
+        for topic in topics.into_iter().flatten() {
+            let id = topic.get("id").and_then(id_of);
+            let title = topic.get("title").and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty());
+            if let (Some(id), Some(title)) = (id, title)
+                && !catalog.topics.iter().any(|t| t.id == id)
+            {
+                catalog.topics.push(TikTokCategory { id, title: title.to_owned() });
+            }
+        }
+        for game in list("game_tag_list").into_iter().flatten() {
+            let id = game.get("id").and_then(id_of);
+            let name = ["show_name", "full_name", "short_name"]
+                .iter()
+                .find_map(|k| game.get(*k).and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()));
+            if let (Some(id), Some(name)) = (id, name)
+                && !catalog.games.iter().any(|g| g.id == id)
+            {
+                catalog.games.push(TikTokGameTag { id, name: name.to_owned() });
+            }
+        }
+        if catalog.is_empty() {
+            return Err("TikTok sent no LIVE topics or games.".to_owned());
+        }
+        catalog.fetched_at_unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        Ok(catalog)
     }
 
     /// Games whose name has `filter` in it (case not minding), in TikTok's order.
@@ -254,96 +288,120 @@ fn id_of(value: &Value) -> Option<u64> {
     .filter(|id| *id > 0)
 }
 
-/// Looks through a TikTok answer for objects with a numeric id and a name, deciding from their
-/// own field names, the keys above them and the request's address whether they are LIVE topics
-/// or games. Users and anything else it cannot place are left out.
-fn walk_catalog(value: &Value, path: &mut Vec<String>, hint: &str, catalog: &mut TikTokCatalog) {
-    match value {
-        Value::Object(map) => {
-            let keys: Vec<String> = map.keys().map(|k| k.to_ascii_lowercase()).collect();
-            let has = |words: &[&str]| keys.iter().any(|k| words.iter().any(|w| k.contains(w)));
-            let person = has(&["nickname", "unique_id", "avatar", "sec_uid"]);
-            let id = ["game_tag_id", "hashtag_id", "tag_id", "id", "id_str"].iter().find_map(|k| map.get(*k).and_then(id_of));
-            let name = ["full_name", "show_name", "title", "name", "game_name", "hashtag_name", "tag_name"]
-                .iter()
-                .find_map(|k| map.get(*k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty() && s.chars().count() <= 80));
-            if let (Some(id), Some(name), false) = (id, name, person) {
-                let above = path.join("/");
-                let game = has(&["game"]) || above.contains("game") || (!above.contains("hashtag") && !above.contains("topic") && hint.contains("game"));
-                let topic = !game && (has(&["hashtag"]) || ["hashtag", "topic", "categor"].iter().any(|w| above.contains(w) || hint.contains(w)));
-                if game && !catalog.games.iter().any(|g| g.id == id) {
-                    catalog.games.push(TikTokGameTag { id, name: name.to_owned() });
-                } else if topic && !catalog.topics.iter().any(|t| t.id == id) {
-                    catalog.topics.push(TikTokCategory { id, title: name.to_owned() });
-                }
-            }
-            for (key, inner) in map {
-                if matches!(inner, Value::Object(_) | Value::Array(_)) {
-                    path.push(key.to_ascii_lowercase());
-                    walk_catalog(inner, path, hint, catalog);
-                    path.pop();
-                }
-            }
-        }
-        Value::Array(items) => {
-            for item in items {
-                walk_catalog(item, path, hint, catalog);
-            }
-        }
-        _ => {}
-    }
-}
-
 /// What reading TikTok's lists came to.
 #[derive(Debug)]
 pub enum CatalogEvent {
     Loaded(TikTokCatalog),
-    /// The browser profile has no TikTok session: sign in first.
-    NotSignedIn,
     Failed(String),
 }
 
-/// Reads TikTok's LIVE topics and games in the signed-in browser profile. Dropping it cancels
-/// the work and closes the browser window.
+/// TikTok's lists of LIVE topics and games, which Webcast gives without a session.
+const CATALOG_URL: &str = "https://webcast.tiktok.com/webcast/room/hashtag/list/?aid=8311&app_language=en-US&webcast_language=en-US";
+
+/// Reads TikTok's LIVE topics and games, on a thread of its own. Dropping it drops the answer.
 pub struct CatalogJob {
     pub rx: Receiver<CatalogEvent>,
-    cancel: Arc<AtomicBool>,
-    child: Arc<Mutex<Option<std::process::Child>>>,
 }
 
 impl CatalogJob {
-    pub fn start(browser: LoginBrowser, ctx: eframe::egui::Context) -> Self {
+    pub fn start(ctx: eframe::egui::Context) -> Self {
         let (tx, rx) = mpsc::channel();
-        let cancel = Arc::new(AtomicBool::new(false));
-        let child = Arc::new(Mutex::new(None));
-        let worker = Worker { tx, ctx, cancel: cancel.clone() };
-        #[cfg(windows)]
-        {
-            let child_for_worker = child.clone();
-            let _ = std::thread::Builder::new().name("tiktok-categories".into()).spawn(move || {
-                let event = match win::fetch_catalog(&worker, browser, &child_for_worker) {
-                    Ok(catalog) => CatalogEvent::Loaded(catalog),
-                    Err(e) if e == win::NOT_SIGNED_IN => CatalogEvent::NotSignedIn,
-                    Err(e) => CatalogEvent::Failed(e),
-                };
-                if !worker.cancelled() {
-                    worker.emit(event);
-                }
-            });
-        }
-        #[cfg(not(windows))]
-        {
-            let _ = browser;
-            worker.emit(CatalogEvent::Failed("TikTok is available on Windows only.".to_owned()));
-        }
-        Self { rx, cancel, child }
+        let _ = std::thread::Builder::new().name("tiktok-categories".into()).spawn(move || {
+            let event = match crate::platform::sys::http_get(CATALOG_URL).and_then(|body| TikTokCatalog::from_hashtag_list(&body)) {
+                Ok(catalog) => CatalogEvent::Loaded(catalog),
+                Err(e) => CatalogEvent::Failed(e),
+            };
+            let _ = tx.send(event);
+            ctx.request_repaint();
+        });
+        Self { rx }
     }
 }
 
-impl Drop for CatalogJob {
+/// The start of an answer that is not JSON, for an error message.
+fn not_json(body: &str) -> String {
+    let start: String = body.chars().take(120).collect();
+    format!("TikTok answered with something other than JSON: {start}")
+}
+
+/// A live room's details, which Webcast gives without a session.
+const ROOM_INFO: &str = "https://webcast.tiktok.com/webcast/room/info/?aid=8311&room_id=";
+/// How often the viewer count is asked for.
+pub const VIEWERS_EVERY: Duration = Duration::from_secs(20);
+/// A count older than this is not shown: TikTok stopped answering.
+const VIEWERS_STALE: Duration = Duration::from_secs(60);
+
+/// What TikTok says about a room.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoomState {
+    /// On air, with this many people watching now.
+    Live { viewers: u64 },
+    /// Not on air (yet, or any more).
+    NotLive,
+}
+
+/// TikTok's answer to `ROOM_INFO`: `status` 2 is a room on air, `user_count` the people in it.
+pub fn parse_room_info(body: &str) -> Result<RoomState, String> {
+    let value: Value = serde_json::from_str(body).map_err(|_| not_json(body))?;
+    let code = value.get("status_code").and_then(Value::as_i64).unwrap_or(-1);
+    if code != 0 {
+        return Err(format!("TikTok did not send the room (code {code})."));
+    }
+    let data = value.get("data").unwrap_or(&Value::Null);
+    Ok(match data.get("status").and_then(Value::as_i64) {
+        Some(2) => RoomState::Live { viewers: data.get("user_count").and_then(Value::as_u64).unwrap_or(0) },
+        _ => RoomState::NotLive,
+    })
+}
+
+/// The last answer about a room, and when it came.
+type ViewerAnswer = Option<(Instant, Result<RoomState, String>)>;
+
+/// The count to show from `answer` at `now`: none while it is unknown, failed, old, or the room
+/// is not on air.
+fn shown_viewers(answer: &ViewerAnswer, now: Instant) -> Option<u64> {
+    match answer {
+        Some((at, Ok(RoomState::Live { viewers }))) if now.saturating_duration_since(*at) < VIEWERS_STALE => Some(*viewers),
+        _ => None,
+    }
+}
+
+/// Asks TikTok for a room's viewer count every `VIEWERS_EVERY`, on a thread of its own, until
+/// it is dropped.
+pub struct ViewerWatch {
+    latest: Arc<Mutex<ViewerAnswer>>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl ViewerWatch {
+    pub fn start(room_id: String, ctx: eframe::egui::Context) -> Self {
+        let latest = Arc::new(Mutex::new(None));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (slot, stop) = (latest.clone(), cancel.clone());
+        let _ = std::thread::Builder::new().name("tiktok-viewers".into()).spawn(move || {
+            let url = format!("{ROOM_INFO}{room_id}");
+            while !stop.load(Ordering::Relaxed) {
+                let answer = crate::platform::sys::http_get(&url).and_then(|body| parse_room_info(&body));
+                *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), answer));
+                ctx.request_repaint();
+                let next = Instant::now() + VIEWERS_EVERY;
+                while Instant::now() < next && !stop.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+            }
+        });
+        Self { latest, cancel }
+    }
+
+    /// The people watching now, if TikTok said so in the last minute.
+    pub fn viewers(&self) -> Option<u64> {
+        shown_viewers(&self.latest.lock().unwrap_or_else(|e| e.into_inner()), Instant::now())
+    }
+}
+
+impl Drop for ViewerWatch {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
-        kill_child(&self.child);
     }
 }
 
@@ -361,6 +419,8 @@ pub struct Room {
     pub server: String,
     pub key: String,
     pub share_url: Option<String>,
+    /// TikTok's id of the room (`id_str`), for its viewer count.
+    pub id: Option<String>,
 }
 
 #[derive(Debug)]
@@ -532,7 +592,7 @@ mod win {
     use tungstenite::Message;
     use tungstenite::stream::MaybeTlsStream;
 
-    use super::{EndEvent, Event, LoginBrowser, Room, RoomRequest, Stage, TikTokCatalog, Worker};
+    use super::{EndEvent, Event, LoginBrowser, Room, RoomRequest, Stage, Worker};
 
     const EDGE_LOGIN: &str = "https://www.tiktok.com/login";
     const ROOM_CREATE: &str = "https://webcast.tiktok.com/webcast/room/create/?aid=8311&device_platform=web_pc&app_language=en-US&webcast_language=en-US&version_code=180800";
@@ -541,106 +601,6 @@ mod win {
     /// to call after every stop.
     const ROOM_FINISH: &str = "https://webcast.tiktok.com/webcast/room/finish_abnormal/?aid=8311&app_name=tiktok_live_studio&channel=studio&device_platform=windows&live_mode=6";
     const EDGE_HOME: &str = "https://www.tiktok.com/";
-    /// TikTok LIVE Producer, which loads the account's LIVE topics and games itself.
-    const LIVE_PRODUCER: &str = "https://livecenter.tiktok.com/producer";
-    /// Webcast lists the LIVE tools load the topics and games from. Asked from the signed-in page
-    /// as a second way in; whatever they answer is read like the page's own traffic, and an
-    /// address that does not answer (or no longer exists) is passed over.
-    const CATALOG_REQUESTS: [&str; 2] = [
-        "https://webcast.tiktok.com/webcast/room/hashtag/list/?aid=8311&app_language=en-US&webcast_language=en-US",
-        "https://webcast.tiktok.com/webcast/room/game_tag/list/?aid=8311&app_language=en-US&webcast_language=en-US",
-    ];
-    /// The error `fetch_catalog` gives when the profile has no TikTok session.
-    pub(super) const NOT_SIGNED_IN: &str = "not signed in";
-
-    /// Reads TikTok's LIVE topics and games: LIVE Producer is opened in the signed-in profile and
-    /// the lists it loads are picked out of its network traffic (`Network.enable`); the Webcast
-    /// lists are also asked for from the page. Nothing is assumed: only what TikTok sends is kept.
-    pub(super) fn fetch_catalog(worker: &Worker<super::CatalogEvent>, browser: LoginBrowser, child: &Arc<Mutex<Option<Child>>>) -> Result<TikTokCatalog, String> {
-        let (browser, exe) = find_browser(browser)?;
-        let profile = profile_dir(browser)?;
-        let port = open_browser(worker, browser, &exe, &profile, child, EDGE_HOME)?;
-        let ws_url = page_socket(port)?;
-        let mut cdp = Cdp::connect(&ws_url, worker.cancel.clone())?;
-        let result = catalog_workflow(&mut cdp, worker);
-        let _ = cdp.call("Browser.close", json!({}), Duration::from_secs(4));
-        drop(cdp);
-        stop_child(child);
-        result
-    }
-
-    fn catalog_workflow(cdp: &mut Cdp, worker: &Worker<super::CatalogEvent>) -> Result<TikTokCatalog, String> {
-        wait_for_page(cdp, Duration::from_secs(20))?;
-        if !logged_in(cdp)? {
-            return Err(NOT_SIGNED_IN.to_owned());
-        }
-        let mut catalog = TikTokCatalog::default();
-        cdp.keep_events = true;
-        cdp.call("Network.enable", json!({}), Duration::from_secs(10))?;
-        cdp.call("Page.navigate", json!({ "url": LIVE_PRODUCER }), Duration::from_secs(20))?;
-        // Requests whose answers may hold the lists, by request id, with their address.
-        let mut wanted: Vec<(String, String)> = Vec::new();
-        let deadline = Instant::now() + Duration::from_secs(25);
-        let mut last_found = Instant::now();
-        while Instant::now() < deadline && !worker.cancelled() {
-            // Both lists in, and nothing new for a while: the page has loaded what it will.
-            if !catalog.topics.is_empty() && !catalog.games.is_empty() && last_found.elapsed() > Duration::from_secs(3) {
-                break;
-            }
-            let Some(event) = cdp.next_event(Duration::from_millis(300))? else { continue };
-            let params = event.get("params").cloned().unwrap_or(Value::Null);
-            match event.get("method").and_then(Value::as_str) {
-                Some("Network.responseReceived") => {
-                    let response = params.get("response");
-                    let url = response.and_then(|r| r.get("url")).and_then(Value::as_str).unwrap_or_default();
-                    let mime = response.and_then(|r| r.get("mimeType")).and_then(Value::as_str).unwrap_or_default();
-                    let lower = url.to_ascii_lowercase();
-                    let about = ["hashtag", "game", "topic", "categor", "tag"].iter().any(|w| lower.contains(w));
-                    if about && (mime.contains("json") || lower.contains("webcast"))
-                        && let Some(id) = params.get("requestId").and_then(Value::as_str) {
-                            wanted.push((id.to_owned(), url.to_owned()));
-                        }
-                }
-                Some("Network.loadingFinished") => {
-                    let Some(id) = params.get("requestId").and_then(Value::as_str) else { continue };
-                    let Some(at) = wanted.iter().position(|(w, _)| w == id) else { continue };
-                    let (id, url) = wanted.remove(at);
-                    if let Ok(body) = cdp.call("Network.getResponseBody", json!({ "requestId": id }), Duration::from_secs(10)) {
-                        let text = body.get("body").and_then(Value::as_str).unwrap_or_default();
-                        let text = if body.get("base64Encoded").and_then(Value::as_bool) == Some(true) {
-                            crate::browser::base64_decode(text).and_then(|b| String::from_utf8(b).ok()).unwrap_or_default()
-                        } else {
-                            text.to_owned()
-                        };
-                        if catalog.merge_json(&url, &text) > 0 {
-                            last_found = Instant::now();
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-        cdp.keep_events = false;
-        if worker.cancelled() {
-            return Err("Cancelled.".into());
-        }
-        // The Webcast lists, asked for from the signed-in page.
-        for url in CATALOG_REQUESTS {
-            let script = format!(
-                r#"(async () => {{ try {{ const r = await fetch({url:?}, {{ credentials: "include" }}); return await r.text(); }} catch (e) {{ return ""; }} }})()"#
-            );
-            if let Ok(value) = cdp.call("Runtime.evaluate", json!({ "expression": script, "awaitPromise": true, "returnByValue": true }), Duration::from_secs(20)) {
-                let body = value.get("result").and_then(|r| r.get("value")).and_then(Value::as_str).unwrap_or_default();
-                catalog.merge_json(url, body);
-            }
-        }
-        if catalog.is_empty() {
-            return Err("TikTok sent no LIVE topics or games. Open LIVE Producer once in the TikTok window, then try again.".to_owned());
-        }
-        catalog.fetched_at_unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        Ok(catalog)
-    }
-
     pub(super) fn run_session(
         worker: &Worker<Event>,
         request: &RoomRequest,
@@ -905,6 +865,7 @@ mod win {
                 .and_then(Value::as_str)
                 .filter(|v| !v.is_empty())
                 .map(str::to_owned),
+            id: data.get("id_str").and_then(super::id_of).map(|id| id.to_string()),
         })
     }
 
@@ -1248,10 +1209,6 @@ mod win {
         socket: tungstenite::WebSocket<MaybeTlsStream<TcpStream>>,
         next_id: i64,
         cancel: Arc<std::sync::atomic::AtomicBool>,
-        /// Keep the events that come while waiting for an answer (`next_event`), instead of
-        /// passing over them.
-        keep_events: bool,
-        events: std::collections::VecDeque<Value>,
     }
 
     impl Cdp {
@@ -1262,37 +1219,7 @@ mod win {
                 let _ = stream.set_read_timeout(Some(Duration::from_millis(400)));
                 let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
             }
-            Ok(Self { socket, next_id: 1, cancel, keep_events: false, events: std::collections::VecDeque::new() })
-        }
-
-        /// The next event (a message with a `method`), waiting up to `timeout`.
-        fn next_event(&mut self, timeout: Duration) -> Result<Option<Value>, String> {
-            if let Some(event) = self.events.pop_front() {
-                return Ok(Some(event));
-            }
-            let deadline = Instant::now() + timeout;
-            while Instant::now() < deadline {
-                if self.cancel.load(Ordering::Relaxed) {
-                    return Err("Cancelled.".into());
-                }
-                match self.socket.read() {
-                    Ok(Message::Text(text)) => {
-                        if let Ok(value) = serde_json::from_str::<Value>(text.as_str())
-                            && value.get("method").is_some()
-                        {
-                            return Ok(Some(value));
-                        }
-                    }
-                    Ok(Message::Ping(data)) => {
-                        let _ = self.socket.send(Message::Pong(data));
-                    }
-                    Ok(Message::Close(_)) => return Err("The TikTok window was closed.".into()),
-                    Ok(_) => {}
-                    Err(tungstenite::Error::Io(error)) if matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
-                    Err(error) => return Err(format!("Browser connection failed: {error}")),
-                }
-            }
-            Ok(None)
+            Ok(Self { socket, next_id: 1, cancel })
         }
 
         fn call(
@@ -1321,9 +1248,6 @@ mod win {
                             continue;
                         };
                         if value.get("id").and_then(Value::as_i64) != Some(id) {
-                            if self.keep_events && value.get("method").is_some() && self.events.len() < 10_000 {
-                                self.events.push_back(value);
-                            }
                             continue;
                         }
                         if let Some(error) = value.get("error") {
@@ -1385,6 +1309,7 @@ mod win {
             assert_eq!(room.server, "rtmps://push-rtmp-l1-va.tiktoklive.com/game");
             assert_eq!(room.key, "0f1e2d3c4b5a6978?expire=1796900000&sign=ab12cd34");
             assert_eq!(room.share_url.as_deref(), Some("https://www.tiktok.com/@someone/live"));
+            assert_eq!(room.id.as_deref(), Some("7400000000000000000"), "kept for the viewer count");
         }
 
         #[test]
@@ -1496,27 +1421,84 @@ pub(crate) use win::edge_path;
 mod catalog_tests {
     use super::*;
 
+    /// The shape `CATALOG_URL` answers in (December 2026), cut down.
+    const HASHTAG_LIST: &str = r#"{"data":{
+        "game_hashtag":{"id":5,"title":"Gaming"},
+        "hashtag":[{"id":0,"title":"None"},{"id":7,"title":"Music"},{"id":6,"title":"Daily Life"}],
+        "live_studio_hashtag":[{"id":5,"title":"Gaming"},{"id":6,"title":"Daily Life"}],
+        "third_party_hashtag":[{"id":5,"title":"Gaming"},{"id":44,"title":"Shopping"},{"id":"45","title":"Education"},{"id":5,"title":"Gaming again"},{"title":"no id"}],
+        "game_tag_list":[
+            {"id":106,"show_name":"Mobile Legends: Bang Bang","full_name":"Mobile Legends: Bang Bang","short_name":"MLBB","hashtag_list":[{"id":5,"title":"Gaming"}]},
+            {"id":2001,"show_name":"","full_name":"Grand Theft Auto V"},
+            {"id":"2002","show_name":"Grand Theft Auto: Vice City"},
+            {"show_name":"no id"}
+        ]},"extra":{"now":1797735314292},"status_code":0}"#;
+
     #[test]
-    fn topics_and_games_are_read_from_whatever_shape_tiktok_answers() {
-        let mut catalog = TikTokCatalog::default();
-        // Topics under a "hashtag" key, ids as strings and numbers, one twice.
-        let topics = r#"{"data":{"hashtag_list":[{"id":"5","title":"Gaming"},{"id":6,"title":"Music"},{"id":"5","title":"Gaming again"},{"id":"x","title":"no id"},{"title":"no id at all"}]},"status_code":0}"#;
-        assert_eq!(catalog.merge_json("https://webcast.tiktok.com/webcast/room/hashtag/list/", topics), 2);
-        // Games, told apart by their own field names; a user in the same answer is left out.
-        let games = r#"{"data":{"items":[{"game_tag_id":"1001","show_name":"Mobile Legends: Bang Bang"},{"game_tag_id":1002,"full_name":"Roblox"},{"id":"9","nickname":"someone","title":"a user"}],"owner":{"id_str":"77","name":"x","avatar_thumb":{}}}}"#;
-        assert_eq!(catalog.merge_json("https://livecenter.tiktok.com/api/whatever", games), 2);
-        assert_eq!(catalog.topics, [TikTokCategory { id: 5, title: "Gaming".into() }, TikTokCategory { id: 6, title: "Music".into() }]);
-        let names: Vec<&str> = catalog.games.iter().map(|g| g.name.as_str()).collect();
-        assert_eq!(names, ["Mobile Legends: Bang Bang", "Roblox"]);
-        // Nothing usable: no error, nothing added.
-        assert_eq!(catalog.merge_json("https://x/game", "<html>"), 0);
-        assert_eq!(catalog.merge_json("https://x/game", r#"{"data":null}"#), 0);
-        // The address decides for objects that say nothing themselves.
-        assert_eq!(catalog.merge_json("https://webcast.tiktok.com/webcast/room/game_tag/list/", r#"{"data":[{"id":"1003","name":"VALORANT"}]}"#), 1);
-        assert!(catalog.games.iter().any(|g| g.id == 1003));
-        assert_eq!(catalog.games_matching("valo").count(), 1);
-        assert_eq!(catalog.games_matching("  MOBILE ").count(), 1);
+    fn the_lists_are_read_from_tiktok_s_answer() {
+        let catalog = TikTokCatalog::from_hashtag_list(HASHTAG_LIST).unwrap();
+        let topics: Vec<(u64, &str)> = catalog.topics.iter().map(|t| (t.id, t.title.as_str())).collect();
+        assert_eq!(topics, [(5, "Gaming"), (44, "Shopping"), (45, "Education")], "the list for LIVEs sent from another app, once each");
+        let games: Vec<(u64, &str)> = catalog.games.iter().map(|g| (g.id, g.name.as_str())).collect();
+        assert_eq!(games, [(106, "Mobile Legends: Bang Bang"), (2001, "Grand Theft Auto V"), (2002, "Grand Theft Auto: Vice City")]);
+        assert!(catalog.fetched_at_unix > 0);
+        assert_eq!(catalog.games_matching("  grand THEFT ").count(), 2);
         assert_eq!(catalog.games_matching("").count(), 3);
+    }
+
+    #[test]
+    fn without_the_third_party_list_the_studio_then_the_general_list_is_used() {
+        let studio = r#"{"data":{"live_studio_hashtag":[{"id":6,"title":"Daily Life"}],"hashtag":[{"id":7,"title":"Music"}]},"status_code":0}"#;
+        assert_eq!(TikTokCatalog::from_hashtag_list(studio).unwrap().topics, [TikTokCategory { id: 6, title: "Daily Life".into() }]);
+        let general = r#"{"data":{"third_party_hashtag":[],"hashtag":[{"id":0,"title":"None"},{"id":7,"title":"Music"}]},"status_code":0}"#;
+        assert_eq!(TikTokCatalog::from_hashtag_list(general).unwrap().topics, [TikTokCategory { id: 7, title: "Music".into() }]);
+    }
+
+    #[test]
+    fn an_answer_without_lists_is_an_error() {
+        assert!(TikTokCatalog::from_hashtag_list("<html>blocked</html>").unwrap_err().contains("other than JSON"));
+        assert!(TikTokCatalog::from_hashtag_list(r#"{"data":{},"status_code":10011}"#).unwrap_err().contains("10011"));
+        assert!(TikTokCatalog::from_hashtag_list(r#"{"data":{},"status_code":0}"#).is_err());
+    }
+
+    #[test]
+    fn the_viewer_count_is_read_while_the_room_is_on_air() {
+        let live = r#"{"data":{"id_str":"7721176136004160269","status":2,"user_count":128,"stats":{"total_user":5000}},"status_code":0}"#;
+        assert_eq!(parse_room_info(live), Ok(RoomState::Live { viewers: 128 }));
+        let ended = r#"{"data":{"status":4,"user_count":12},"status_code":0}"#;
+        assert_eq!(parse_room_info(ended), Ok(RoomState::NotLive));
+        assert!(parse_room_info(r#"{"data":{"message":"Request params error"},"status_code":10011}"#).unwrap_err().contains("10011"));
+        assert!(parse_room_info("").is_err());
+    }
+
+    #[test]
+    fn only_a_recent_count_of_a_room_on_air_is_shown() {
+        let now = Instant::now();
+        let at = |ago: u64, state: Result<RoomState, String>| Some((now - Duration::from_secs(ago), state));
+        assert_eq!(shown_viewers(&None, now), None, "not asked yet");
+        assert_eq!(shown_viewers(&at(5, Ok(RoomState::Live { viewers: 128 })), now), Some(128));
+        assert_eq!(shown_viewers(&at(5, Ok(RoomState::Live { viewers: 0 })), now), Some(0));
+        assert_eq!(shown_viewers(&at(5, Ok(RoomState::NotLive)), now), None);
+        assert_eq!(shown_viewers(&at(5, Err("offline".into())), now), None, "no old number after a failure");
+        assert_eq!(shown_viewers(&at(61, Ok(RoomState::Live { viewers: 128 })), now), None, "too old");
+    }
+
+    #[test]
+    #[ignore = "asks TikTok over the internet, run by hand"]
+    fn tiktok_sends_the_lists_and_a_room_s_state_without_a_session() {
+        let job = CatalogJob::start(eframe::egui::Context::default());
+        match job.rx.recv_timeout(Duration::from_secs(30)).expect("no answer") {
+            CatalogEvent::Loaded(catalog) => {
+                println!("{} topics, {} games", catalog.topics.len(), catalog.games.len());
+                assert!(catalog.topics.iter().any(|t| t.title == "Gaming"));
+                assert!(catalog.games_matching("grand theft auto").count() > 0);
+            }
+            CatalogEvent::Failed(error) => panic!("{error}"),
+        }
+        // A room of TikTok's own account, live or not: the answer must be understood either way.
+        let body = crate::platform::sys::http_get(&format!("{ROOM_INFO}7721176136004160269")).unwrap();
+        println!("room: {:?}", parse_room_info(&body));
+        assert!(parse_room_info(&body).is_ok());
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! The TikTok LIVE topic (category) and game rows of Settings › Stream, and reading TikTok's
-//! lists of them (`tiktok::CatalogJob`) in the signed-in browser profile. The lists are TikTok's
-//! own, cached in `tiktok-categories.json`; an id can also be typed in by hand.
+//! lists of them (`tiktok::CatalogJob`, no sign-in needed). The lists are TikTok's own, cached in
+//! `tiktok-categories.json`; an id can also be typed in by hand.
 
 use super::*;
 use crate::tiktok::{CatalogEvent, CatalogJob, LoginBrowser, TikTokCatalog};
@@ -22,11 +22,11 @@ impl TikTokUi {
         self.catalog.get_or_insert_with(TikTokCatalog::load)
     }
 
-    /// Starts reading TikTok's lists in `browser`'s profile (one refresh at a time).
-    pub fn refresh(&mut self, browser: LoginBrowser, ctx: &egui::Context) {
+    /// Starts reading TikTok's lists (one refresh at a time).
+    pub fn refresh(&mut self, ctx: &egui::Context) {
         if self.job.is_none() {
             self.status = None;
-            self.job = Some(CatalogJob::start(browser, ctx.clone()));
+            self.job = Some(CatalogJob::start(ctx.clone()));
         }
     }
 
@@ -40,7 +40,7 @@ impl TikTokUi {
         let event = match job.rx.try_recv() {
             Ok(event) => event,
             Err(mpsc::TryRecvError::Empty) => return,
-            Err(mpsc::TryRecvError::Disconnected) => CatalogEvent::Failed(tr!("La ventana de TikTok se cerró.", "The TikTok window was closed.").to_owned()),
+            Err(mpsc::TryRecvError::Disconnected) => CatalogEvent::Failed(tr!("TikTok no respondió.", "TikTok did not answer.").to_owned()),
         };
         self.job = None;
         self.status = Some(match event {
@@ -52,9 +52,6 @@ impl TikTokUi {
                     Ok(()) => (text, false),
                     Err(e) => (format!("{text} {}", tr!("No se pudieron guardar: {}", "They could not be saved: {}", e)), true),
                 }
-            }
-            CatalogEvent::NotSignedIn => {
-                (tr!("Inicia sesión en TikTok para cargar las categorías.", "Sign in to TikTok first to load categories.").to_owned(), true)
             }
             CatalogEvent::Failed(e) => (tr!("No se pudieron cargar las categorías: {}", "Could not load the categories: {}", e), true),
         });
@@ -94,8 +91,11 @@ pub(super) fn topic_rows(ui: &mut egui::Ui, stream: &mut StreamConfig, state: &m
     let busy = state.busy();
     let status = state.status.clone();
     let catalog = state.catalog().clone();
-    // The browser whose signed-in profile Refresh reads from.
-    let browser = stream.tiktok_browser.shown_name();
+    // Nothing cached yet: load the lists once by itself (not again after a failure, which is
+    // shown; not in tests, which must not reach TikTok).
+    if catalog.is_empty() && !busy && status.is_none() && !cfg!(test) {
+        *refresh = true;
+    }
 
     ui.label(tr!("Categoría", "Category"));
     ui.vertical(|ui| {
@@ -122,9 +122,8 @@ pub(super) fn topic_rows(ui: &mut egui::Ui, stream: &mut StreamConfig, state: &m
             } else if ui
                 .button(button)
                 .on_hover_text(tr!(
-                    "Lee de TikTok las categorías y los juegos de LIVE, con la cuenta conectada en {}.",
-                    "Reads TikTok's LIVE categories and games, with the account signed in to {}.",
-                    browser
+                    "Lee de TikTok las categorías y los juegos de LIVE. No hace falta iniciar sesión.",
+                    "Reads TikTok's LIVE categories and games. No sign-in is needed."
                 ))
                 .clicked()
             {

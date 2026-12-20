@@ -6,6 +6,18 @@ All notable changes to LiVox are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **TikTok viewer count.** While streaming to a TikTok room LiVox created, the status bar shows
+  how many people are watching, updated every 20 seconds. A dash means TikTok has not said.
+
+### Fixed
+
+- **TikTok Category and Game Tag lists were empty** unless the browser profile was signed in to
+  TikTok. The lists now come straight from TikTok, with no browser and no sign-in, and load by
+  themselves the first time. Categories are the ones TikTok offers for LIVEs sent from another app;
+  all 1,500 game tags can be searched.
+
 ## [1.3.0] - 2026-12-18
 
 ### Added

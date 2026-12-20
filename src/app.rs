@@ -443,6 +443,10 @@ pub struct App {
     tiktok_job: Option<tiktok::Job>,
     /// The TikTok room being closed after the stream stops.
     tiktok_end: Option<tiktok::EndJob>,
+    /// The id of the TikTok room the last sign-in created, for its viewer count.
+    tiktok_room: Option<String>,
+    /// TikTok's viewer count, asked for while streaming to that room.
+    tiktok_viewers: Option<tiktok::ViewerWatch>,
     tiktok_state: TikTokState,
     /// TikTok's LIVE topics and games, and reading them.
     tiktok_ui: tiktok_ui::TikTokUi,
@@ -556,6 +560,8 @@ impl App {
             named: HashSet::new(),
             tiktok_job: None,
             tiktok_end: None,
+            tiktok_room: None,
+            tiktok_viewers: None,
             tiktok_state: TikTokState::Idle,
             tiktok_ui: Default::default(),
             profile_ui: Default::default(),
@@ -2110,6 +2116,7 @@ impl App {
     fn poll_tiktok(&mut self, ctx: &egui::Context) {
         self.poll_tiktok_end(ctx);
         self.tiktok_ui.poll();
+        self.poll_tiktok_viewers(ctx);
         let mut events = Vec::new();
         let mut finished = false;
         if let Some(job) = &self.tiktok_job {
@@ -2149,6 +2156,8 @@ impl App {
                         dialog.draft.stream.server = server;
                         dialog.draft.stream.key = key;
                     }
+                    self.tiktok_room = room.id.clone();
+                    self.tiktok_viewers = None;
                     self.tiktok_state = TikTokState::Ready { room, at: Instant::now() };
                     self.set_status(
                         tr!(
@@ -2185,6 +2194,17 @@ impl App {
                 self.sync_hotkeys();
             }
             self.start_streaming(ctx);
+        }
+    }
+
+    /// Asks TikTok for the viewer count while streaming to the room the sign-in created; once
+    /// that stream stops, the room is over and its id forgotten.
+    fn poll_tiktok_viewers(&mut self, ctx: &egui::Context) {
+        let on_tiktok = self.is_streaming() && self.config.stream.service == StreamService::TikTokLive;
+        match (&self.tiktok_viewers, on_tiktok, &self.tiktok_room) {
+            (None, true, Some(id)) => self.tiktok_viewers = Some(tiktok::ViewerWatch::start(id.clone(), ctx.clone())),
+            (Some(_), false, _) => (self.tiktok_viewers, self.tiktok_room) = (None, None),
+            _ => {}
         }
     }
 
@@ -2989,6 +3009,12 @@ impl App {
             if st.dropped_frames > 0 {
                 ui.label(telemetry(format!("Drop {}", st.dropped_frames), pal().amber));
             }
+            if let Some(watch) = &self.tiktok_viewers {
+                ui.label(telemetry(viewers_text(watch.viewers()), pal().text_secondary)).on_hover_text(tr!(
+                    "Espectadores en TikTok ahora, cada 20 s.",
+                    "TikTok viewers now, updated every 20 s."
+                ));
+            }
             match health {
                 Some(StreamHealth::Flowing(k)) => {
                     ui.label(telemetry(format!("{k:>5} kb/s"), pal().text_secondary));
@@ -3136,8 +3162,7 @@ impl App {
             decision = Some(false);
         }
         if refresh_catalog {
-            let browser = self.settings.as_ref().map_or(self.config.stream.tiktok_browser, |dialog| dialog.draft.stream.tiktok_browser);
-            self.tiktok_ui.refresh(browser, ctx);
+            self.tiktok_ui.refresh(ctx);
         }
         if let Some(action) = tiktok_action {
             match action {
@@ -4273,6 +4298,14 @@ fn status_icon(ui: &mut egui::Ui, icon: Icon, color: Option<Color32>, text: &str
 }
 
 /// The rate shown for a live stream: kb/s when data flows, otherwise a word, never a misleading `0 kb/s`.
+/// The status bar's viewer count: a dash while TikTok has not said.
+fn viewers_text(viewers: Option<u64>) -> String {
+    match viewers {
+        Some(n) => tr!("{} espectadores", "{} viewers", n),
+        None => tr!("{} espectadores", "{} viewers", "—"),
+    }
+}
+
 fn rate_text(health: StreamHealth) -> String {
     match health {
         StreamHealth::Flowing(k) => format!("{k} kb/s"),
@@ -4816,6 +4849,8 @@ mod tests {
             settings_error: None,
             tiktok_job: None,
             tiktok_end: None,
+            tiktok_room: None,
+            tiktok_viewers: None,
             tiktok_state: TikTokState::Idle,
             tiktok_ui: Default::default(),
             profile_ui: Default::default(),
@@ -6407,6 +6442,8 @@ mod tests {
         let before = crate::i18n::current();
         crate::i18n::set(crate::i18n::Language::English);
         assert_eq!(rate_text(StreamHealth::Flowing(2500)), "2500 kb/s");
+        assert_eq!(viewers_text(Some(128)), "128 viewers");
+        assert_eq!(viewers_text(None), "— viewers");
         assert_eq!(rate_text(StreamHealth::Starting), "Starting…");
         assert_eq!(rate_text(StreamHealth::Stalled(Duration::from_secs(3))), "Stalled 3 s");
         crate::i18n::set(before);
