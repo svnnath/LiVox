@@ -8,6 +8,9 @@ All notable changes to LiVox are listed here. The format follows
 
 ### Added
 
+- **Vertical output.** Stream a 9:16 canvas and the landscape one at once: each stream target picks
+  Main or Vertical (TikTok picks Vertical), Settings › Video › Vertical Output sets its size, layout
+  and bitrate, and a Landscape | Vertical tab above the preview shows either.
 - **TikTok viewer count.** While streaming to a TikTok room LiVox created, the status bar shows
   how many people are watching, updated every 20 seconds. A dash means TikTok has not said.
 

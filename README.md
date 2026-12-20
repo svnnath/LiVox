@@ -37,6 +37,8 @@
 - **RTMP / RTMPS**, with presets for common platforms or a custom server.
 - **Multistream** to several targets at once, each with its own key.
 - **Stream delay** for streams that must not be live to the second.
+- **Vertical output.** Stream a 9:16 canvas and the landscape one at once, each target choosing
+  which.
 - **TikTok LIVE.** Sign in, set up the room, and choose the **category / game tag** from inside
   the app.
 
