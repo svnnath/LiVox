@@ -882,8 +882,22 @@ pub(super) fn delay_settings(ui: &mut egui::Ui, stream: &mut StreamConfig) {
     ui.end_row();
 }
 
+/// The combo choosing the canvas a target is sent; disabled while the main canvas is vertical
+/// (there is only one then).
+pub(super) fn canvas_combo(ui: &mut egui::Ui, id: &str, canvas: &mut TargetCanvas, main_vertical: bool) {
+    let label = |c: &TargetCanvas| match c {
+        TargetCanvas::Main => tr!("Principal", "Main"),
+        TargetCanvas::Vertical => tr!("Vertical", "Vertical"),
+    };
+    ui.add_enabled_ui(!main_vertical, |ui| {
+        combo(ui, id, canvas, &TargetCanvas::ALL, |c| label(&c).into(), 120.0);
+    })
+    .response
+    .on_disabled_hover_text(tr!("El lienzo principal ya es vertical.", "The main canvas is already vertical."));
+}
+
 /// Settings › Stream › Multistream: the other servers sent the same stream at the same time.
-pub(super) fn multistream_settings(ui: &mut egui::Ui, stream: &mut StreamConfig, show_keys: bool) {
+pub(super) fn multistream_settings(ui: &mut egui::Ui, stream: &mut StreamConfig, show_keys: bool, main_vertical: bool) {
     group_title(ui, tr!("Multistream (destinos adicionales)", "Multistream (extra targets)"));
     ui.label(
         RichText::new(tr!(
@@ -916,6 +930,12 @@ pub(super) fn multistream_settings(ui: &mut egui::Ui, stream: &mut StreamConfig,
                 ui.add(egui::TextEdit::singleline(&mut target.server).hint_text("rtmps://... or rtmp://...").desired_width(200.0));
                 ui.add(egui::TextEdit::singleline(&mut target.key).password(!show_keys).hint_text(tr!("Clave de transmisión", "Stream Key")).desired_width(ui.available_width()));
             });
+            if cfg!(windows) {
+                ui.horizontal(|ui| {
+                    ui.label(tr!("Lienzo", "Canvas"));
+                    canvas_combo(ui, &format!("extra canvas {n}"), &mut target.canvas, main_vertical);
+                });
+            }
         });
     }
     if let Some(n) = remove {

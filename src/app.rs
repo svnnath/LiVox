@@ -2329,6 +2329,7 @@ impl App {
         c.recording_bitrate_kbps = new.recording_bitrate_kbps;
         c.replay_seconds = new.replay_seconds;
         c.stream = new.stream;
+        c.vertical_output = new.vertical_output;
         c.system_audio = new.system_audio;
         c.system_device = new.system_device;
         c.mic = new.mic;
@@ -3564,6 +3565,11 @@ fn settings_page(
                     }
                 });
                 ui.end_row();
+                if cfg!(windows) {
+                    ui.label(tr!("Lienzo", "Canvas"));
+                    stream_ui::canvas_combo(ui, "stream_canvas", &mut c.stream.canvas, c.canvas.is_vertical());
+                    ui.end_row();
+                }
                 if c.stream.service == StreamService::TikTokLive {
                     ui.label(tr!("Título del directo", "Live Title"));
                     ui.add(
@@ -3627,7 +3633,7 @@ fn settings_page(
                 stream_ui::delay_settings(ui, &mut c.stream);
             });
             ui.add_space(8.0);
-            stream_ui::multistream_settings(ui, &mut c.stream, *show_stream_key);
+            stream_ui::multistream_settings(ui, &mut c.stream, *show_stream_key, c.canvas.is_vertical());
         }
         SettingsPage::Output => {
             group_title(ui, tr!("Grabación", "Recording"));
@@ -3743,6 +3749,23 @@ fn settings_page(
                 combo(ui, "preview_fps", &mut c.preview_fps, &[5, 10, 15, 30, 60], |f| f.to_string(), 200.0);
                 ui.end_row();
             });
+            // The second canvas exists only beside a landscape main one.
+            #[cfg(windows)]
+            if !c.canvas.is_vertical() {
+                ui.add_space(8.0);
+                group_title(ui, tr!("Salida vertical", "Vertical Output"));
+                grid("vertical_output").show(ui, |ui| {
+                    ui.label(tr!("Tamaño vertical", "Vertical Size"));
+                    combo(ui, "vertical_size", &mut c.vertical_output.size, &[crate::scene::CanvasMode::Vertical720, crate::scene::CanvasMode::Vertical1080], |m| m.label().into(), 200.0);
+                    ui.end_row();
+                    ui.label(tr!("Diseño vertical", "Vertical Layout"));
+                    combo(ui, "vertical_output_layout", &mut c.vertical_output.layout, &crate::scene::VerticalLayout::ALL, |l| l.label().into(), 200.0);
+                    ui.end_row();
+                    ui.label(tr!("Bitrate vertical", "Vertical Bitrate"));
+                    ui.add(egui::DragValue::new(&mut c.vertical_output.bitrate_kbps).range(1000..=20_000).speed(50).suffix(" kbps"));
+                    ui.end_row();
+                });
+            }
         }
         SettingsPage::Hotkeys => {
             group_title(ui, tr!("Atajos globales", "Global Hotkeys"));
@@ -5068,6 +5091,22 @@ mod tests {
         draft.recording_bitrate_kbps = Some(30_000);
         app.apply_settings(draft);
         assert_eq!(app.config.recording_bitrate_kbps, Some(30_000));
+    }
+
+    #[test]
+    fn ok_in_settings_copies_the_vertical_output() {
+        let _settings = LANGUAGE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut app = test_app();
+        let mut draft = app.config.clone();
+        draft.vertical_output = crate::config::VerticalOutput { size: crate::scene::CanvasMode::Vertical720, layout: crate::scene::VerticalLayout::CropCenter, bitrate_kbps: 3500 };
+        draft.stream.canvas = crate::config::TargetCanvas::Vertical;
+        draft.stream.add_extra_target();
+        draft.stream.extra_targets[0].canvas = crate::config::TargetCanvas::Vertical;
+        app.apply_settings(draft);
+        let v = app.config.vertical_output;
+        assert_eq!((v.size, v.layout, v.bitrate_kbps), (crate::scene::CanvasMode::Vertical720, crate::scene::VerticalLayout::CropCenter, 3500));
+        assert_eq!(app.config.stream.canvas, crate::config::TargetCanvas::Vertical);
+        assert_eq!(app.config.stream.extra_targets[0].canvas, crate::config::TargetCanvas::Vertical);
     }
 
     #[test]

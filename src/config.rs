@@ -422,7 +422,6 @@ pub enum TargetCanvas {
 }
 
 impl TargetCanvas {
-    #[allow(dead_code)] // the Stream page lists them (a later task)
     pub const ALL: [Self; 2] = [Self::Main, Self::Vertical];
 }
 
