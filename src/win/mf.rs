@@ -879,6 +879,12 @@ impl Aac {
         }
     }
 
+    /// The next PCM given starts at frame `frames` (samples per channel) of the clock, not where
+    /// the samples given so far end: an encoder joining a running session starts its sound there.
+    pub fn seek(&mut self, frames: u64) {
+        self.frames = frames;
+    }
+
     /// Encodes interleaved 16-bit PCM; timestamps follow the samples given so far.
     pub fn encode(&mut self, pcm: &[u8]) -> Result<Vec<Packet>> {
         let frames = pcm.len() as u64 / (AUDIO_CHANNELS as u64 * 2);

@@ -4,6 +4,7 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -98,8 +99,22 @@ impl Clock {
         Self(Mutex::new(ClockState::new()))
     }
 
+    #[cfg_attr(windows, allow(dead_code))]
     pub fn restart(&self) {
         *self.0.lock().unwrap() = ClockState::new();
+    }
+
+    /// Restarts the clock and sets `started`, unless `started` is set already: of two encoders
+    /// starting together (the main canvas's and the vertical one's), only one restarts it, and
+    /// whoever sees `started` set reads the restarted clock. True if this call restarted it.
+    pub fn start_once(&self, started: &AtomicBool) -> bool {
+        let mut clock = self.0.lock().unwrap();
+        if started.load(Ordering::Acquire) {
+            return false;
+        }
+        *clock = ClockState::new();
+        started.store(true, Ordering::Release);
+        true
     }
 
     /// Time since the last restart, sleeps of the computer left out.
@@ -1723,6 +1738,18 @@ mod tests {
         assert!(!kinds(&probe.items(), "video").is_empty() || before > 0);
         outputs.pump_delay(8 * TICKS_PER_SECOND);
         assert!(outputs.delay_flushed(), "{:?}", outputs.delay_status());
+    }
+
+    #[test]
+    fn of_encoders_starting_together_one_starts_the_clock() {
+        let clock = Clock::new();
+        let started = AtomicBool::new(false);
+        clock.move_on(Duration::from_secs(3));
+        assert!(clock.start_once(&started), "the first one starts it");
+        assert!(started.load(Ordering::Acquire));
+        clock.move_on(Duration::from_secs(2));
+        assert!(!clock.start_once(&started), "the second one joins it");
+        assert!(clock.elapsed() >= Duration::from_secs(2), "the clock was started again: {:?}", clock.elapsed());
     }
 
     #[test]

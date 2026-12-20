@@ -145,8 +145,8 @@ struct Inner {
 
 pub struct Encoder {
     inner: Arc<Inner>,
-    /// The mixer's blocks, one per track.
-    audio_tx: Option<Sender<Vec<Vec<u8>>>>,
+    /// The mixer's blocks, one per track, with where they start in the mixer's PCM.
+    audio_tx: Option<Sender<(u64, Vec<Vec<u8>>)>>,
     threads: Vec<JoinHandle<()>>,
     /// Name of the H.264 encoder in use, for diagnostics.
     encoder_name: String,
@@ -253,10 +253,13 @@ impl Encoder {
         &self.encoder_name
     }
 
-    /// The mixer's PCM, a block per track (Track 1 first).
-    pub fn push_audio(&self, pcm: Vec<Vec<u8>>) {
+    /// The mixer's PCM, a block per track (Track 1 first), starting `at` frames (samples per
+    /// channel) into the mixer's PCM: its time on the clock. An encoder that joined a running
+    /// session (the vertical canvas's) gets its first block well past 0, and its sound is timed
+    /// with its picture from there.
+    pub fn push_audio(&self, at: u64, pcm: Vec<Vec<u8>>) {
         if let Some(tx) = &self.audio_tx {
-            let _ = tx.send(pcm);
+            let _ = tx.send((at, pcm));
         }
     }
 
@@ -410,11 +413,8 @@ fn encode_video(inner: &Inner, h264: Com<VideoEncoder>) {
     let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
     // Time starts now, so encoder start-up is not counted as lag; an encoder joining a session
     // whose clock already runs (the vertical canvas's) keeps it, or the others' timestamps would
-    // jump back.
-    if !inner.started.load(Ordering::Acquire) {
-        inner.clock.restart();
-        inner.started.store(true, Ordering::Release);
-    }
+    // jump back. Of two starting together, only one starts it.
+    inner.clock.start_once(&inner.started);
     let fps = inner.fps as i64;
     let mut draining = false;
     loop {
@@ -463,11 +463,12 @@ fn encode_video(inner: &Inner, h264: Com<VideoEncoder>) {
 
 /// Encodes the mixer's PCM to AAC, each track with its own encoder, until the encoder is
 /// finished. The tracks of a block are encoded together, so they reach the file in step.
-fn encode_audio(inner: &Inner, aacs: Com<Vec<Aac>>, rx: Receiver<Vec<Vec<u8>>>) {
+fn encode_audio(inner: &Inner, aacs: Com<Vec<Aac>>, rx: Receiver<(u64, Vec<Vec<u8>>)>) {
     let mut aacs = aacs.0;
     let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-    for blocks in rx {
+    for (at, blocks) in rx {
         for (track, (aac, pcm)) in aacs.iter_mut().zip(&blocks).enumerate() {
+            aac.seek(at);
             match aac.encode(pcm) {
                 Ok(packets) => inner.output.lock().unwrap().audio(track, packets),
                 Err(e) => {

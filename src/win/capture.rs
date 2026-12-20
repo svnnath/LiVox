@@ -162,6 +162,9 @@ pub struct Shared {
     pub clock: Arc<Clock>,
     /// Set once the encoder is pulling samples and the clock has started.
     pub encoder_ready: Arc<AtomicBool>,
+    /// Frames (samples per channel) of the mixer's PCM handed on so far: where the next block
+    /// starts on the clock, for an encoder that joins later.
+    audio_frames: AtomicU64,
     pub encoder: Mutex<Option<Encoder>>,
     /// The recording file and replay buffer; they can be turned on before the encoder exists.
     pub outputs: Arc<Mutex<Outputs>>,
@@ -198,6 +201,7 @@ impl Shared {
             frames: AtomicU64::new(0),
             clock: Arc::new(Clock::new()),
             encoder_ready: Arc::new(AtomicBool::new(false)),
+            audio_frames: AtomicU64::new(0),
             encoder: Mutex::new(None),
             outputs: Arc::default(),
             sizes: Mutex::new(None),
@@ -416,6 +420,9 @@ impl Shared {
     /// Starts the vertical canvas's encoder, on the session's running clock; one already running
     /// goes on.
     fn start_vertical_encoder(&self, settings: EncoderSettings) -> Result<(), String> {
+        if self.vertical_canvas_pending() {
+            return Err(self.no_vertical_canvas());
+        }
         let found = self.vertical.lock().unwrap().as_ref().map(|v| (v.stage.clone(), v.outputs.clone(), v.encoder.is_some()));
         let (stage, outputs) = match found {
             Some((_, _, true)) => return Ok(()),
@@ -456,10 +463,14 @@ impl Shared {
         }
     }
 
-    /// Whether a vertical canvas is asked for and waits for the main one (no picture yet).
+    /// Whether a vertical canvas is asked for and waits for the main one (no picture yet), or,
+    /// in a session that records, for the main encoder to run: the vertical encoder joins the
+    /// clock the main one starts, never starts it (the main encoder's picture would then start
+    /// late against its sound).
     fn vertical_canvas_pending(&self) -> bool {
+        let main_starting = self.setup.record.is_some() && !(self.encoder_ready.load(Ordering::Acquire) && self.encoder.lock().unwrap().is_some());
         let wanted = self.vertical_setup.lock().unwrap();
-        wanted.is_some() && self.vertical.lock().unwrap().is_none()
+        wanted.is_some() && (main_starting || self.vertical.lock().unwrap().is_none())
     }
 
     /// Stops the vertical canvas's encoder, if it runs; its streams are let go.
@@ -486,14 +497,18 @@ impl Shared {
 
     /// The mixer's PCM, a block per track: all of it to the main encoder, Track 1 to the
     /// vertical one.
+    /// Each block is timed by where it starts in the mixer's PCM (which follows the clock from
+    /// its start), so a vertical encoder joining later has its sound in step with its picture.
     pub fn push_audio(&self, pcm: Vec<Vec<u8>>) {
+        let frames = pcm.first().map_or(0, |track| (track.len() / (crate::audio::CHANNELS * 2)) as u64);
+        let at = self.audio_frames.fetch_add(frames, Ordering::Relaxed);
         if let Some(track) = pcm.first()
             && let Some(encoder) = self.vertical.lock().unwrap().as_ref().and_then(|v| v.encoder.as_ref())
         {
-            encoder.push_audio(vec![track.clone()]);
+            encoder.push_audio(at, vec![track.clone()]);
         }
         if let Some(encoder) = self.encoder.lock().unwrap().as_ref() {
-            encoder.push_audio(pcm);
+            encoder.push_audio(at, pcm);
         }
     }
 }
@@ -1582,6 +1597,116 @@ mod tests {
         assert!(shared.vertical_outputs().is_some());
         shared.stop_vertical_encoder();
         assert!(shared.vertical_outputs().is_none());
+        let encoder = shared.encoder.lock().unwrap().take().unwrap();
+        let _ = encoder.finish();
+    }
+
+    /// Settings of a small vertical encoder, with `audio_tracks`.
+    fn small_vertical(audio_tracks: usize) -> EncoderSettings {
+        EncoderSettings {
+            output: (36, 64),
+            fps: 30,
+            bitrate: 500_000,
+            cbr: true,
+            keyframe_secs: 1,
+            audio_tracks,
+            audio_bitrate: 128_000,
+            video: crate::capture::VideoChoice { codec: crate::config::VideoCodec::H264, ..Default::default() },
+        }
+    }
+
+    /// Hands `shared` silence the way the mixer does: from when the main encoder started the
+    /// clock, as much as the clock says is due, until `stop`.
+    fn mix_silence(shared: Arc<Shared>, stop: Arc<AtomicBool>) -> JoinHandle<()> {
+        thread::spawn(move || {
+            while !shared.encoder_ready.load(Ordering::Acquire) {
+                if stop.load(Ordering::Relaxed) {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(2));
+            }
+            let mut produced = 0u64;
+            while !stop.load(Ordering::Relaxed) {
+                thread::sleep(Duration::from_millis(10));
+                let due = (shared.clock.elapsed().as_secs_f64() * f64::from(crate::audio::SAMPLE_RATE)) as u64;
+                let frames = due.saturating_sub(produced);
+                if frames > 0 {
+                    produced += frames;
+                    shared.push_audio(vec![vec![0u8; frames as usize * crate::audio::CHANNELS * 2]]);
+                }
+            }
+        })
+    }
+
+    #[test]
+    fn the_vertical_stream_has_its_sound_in_step_with_its_picture() {
+        let Ok((device, context)) = create_d3d_device() else {
+            return eprintln!("skipped, no D3D11 device");
+        };
+        let composition = Composition::capture_only((1, 1), None, false, None);
+        let mut with_audio = setup(true, CanvasSetup::Fixed { size: (320, 180), scale: false });
+        with_audio.record.as_mut().unwrap().audio = true;
+        let shared = Arc::new(Shared::new(None, with_audio, composition.clone()));
+        shared.set_vertical(Some(VerticalSetup { size: (36, 64), composition }));
+        let (main_probe, main_sink) = crate::rtmp::StreamSink::for_test();
+        shared.outputs.lock().unwrap().add_stream(0, main_sink);
+        let mut sink = Sink::new(Flags { shared: shared.clone() });
+        if let Err(e) = sink.frame(&device, &context, &solid(&device, (320, 180), [255, 0, 0, 255])) {
+            return eprintln!("skipped, no encoder here: {e}");
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let mixer = mix_silence(shared.clone(), stop.clone());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !shared.encoder_ready.load(Ordering::Acquire) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(shared.encoder_ready.load(Ordering::Acquire), "the main encoder did not start");
+        // The vertical encoder joins a live that has run for a while.
+        thread::sleep(Duration::from_millis(700));
+        let (vertical_probe, vertical_sink) = crate::rtmp::StreamSink::for_test();
+        shared.vertical.lock().unwrap().as_ref().unwrap().outputs.lock().unwrap().add_stream(1, vertical_sink);
+        shared.start_vertical_encoder(small_vertical(1)).unwrap();
+        thread::sleep(Duration::from_millis(1500));
+        stop.store(true, Ordering::Relaxed);
+        mixer.join().unwrap();
+        shared.stop_vertical_encoder();
+        let encoder = shared.encoder.lock().unwrap().take().unwrap();
+        let _ = encoder.finish();
+        let first = |items: &[(&str, i64)], kinds: &[&str]| items.iter().find(|(k, _)| kinds.contains(k)).map(|&(_, t)| t);
+        let ms = |t: i64| t / (crate::media::TICKS_PER_SECOND / 1000);
+        for (name, probe) in [("main", &main_probe), ("vertical", &vertical_probe)] {
+            let items = probe.items();
+            let video = first(&items, &["key", "video"]).unwrap_or_else(|| panic!("{name}: no video"));
+            let audio = first(&items, &["audio"]).unwrap_or_else(|| panic!("{name}: no audio"));
+            assert!((ms(audio) - ms(video)).abs() <= 50, "{name}: first audio at {} ms, first video at {} ms", ms(audio), ms(video));
+        }
+    }
+
+    #[test]
+    fn the_vertical_canvas_waits_for_the_main_encoder() {
+        let Ok((device, _)) = create_d3d_device() else {
+            return eprintln!("skipped, no D3D11 device");
+        };
+        let composition = Composition::capture_only((1, 1), None, false, None);
+        let shared = Arc::new(Shared::new(None, setup(true, CanvasSetup::Fixed { size: (320, 180), scale: false }), composition.clone()));
+        shared.set_vertical(Some(VerticalSetup { size: (36, 64), composition }));
+        assert!(shared.vertical_canvas_pending());
+        // The first picture makes both stages, then the main encoder (`Sink::frame`).
+        let stage = shared.stage_for(&device, Some((320, 180))).unwrap();
+        assert!(shared.vertical_stage().is_some());
+        // The vertical encoder starting now would start the clock before the main one, whose
+        // sound and picture would then start apart.
+        assert!(shared.vertical_canvas_pending(), "the main encoder does not run yet");
+        assert!(shared.start_vertical_encoder(small_vertical(0)).is_err());
+        assert!(!shared.encoder_ready.load(Ordering::Acquire), "the clock was started by the vertical encoder");
+        if let Err(e) = shared.encoder_for(&stage) {
+            return eprintln!("skipped, no encoder here: {e}");
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while shared.vertical_canvas_pending() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!shared.vertical_canvas_pending(), "the main encoder runs: the vertical one can start");
         let encoder = shared.encoder.lock().unwrap().take().unwrap();
         let _ = encoder.finish();
     }
