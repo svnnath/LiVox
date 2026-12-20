@@ -679,7 +679,8 @@ fn hevc_parameter_sets(data: &[u8]) -> Option<Vec<u8>> {
 /// The hardware H.264 encoders of one GPU (its adapter), with Media Foundation kept started for
 /// them. Listing them took half a second at the start of every recording, and over a second the
 /// first time (the GPU's encoder libraries load), while the screen was not being recorded: they
-/// are listed once, before the first recording (see `list_hardware_encoders_early`).
+/// are listed before they are needed (see `list_hardware_encoders_early`), and listed again in
+/// the background once taken.
 struct Listed {
     adapter: LUID,
     codec: VideoCodec,
@@ -698,14 +699,45 @@ unsafe fn hardware_encoders(device: &ID3D11Device, codec: VideoCodec) -> Result<
     hardware_encoders_of(adapter, codec)
 }
 
+/// A list of hardware encoders for one encoder to pick from: the one listed ahead, taken, or one
+/// listed now. A list is never handed out twice: an activation object gives whoever activates
+/// it the same encoder until it is shut down, so two encoders running at once (the main canvas's
+/// and the vertical one's) from one list were one hardware encoder set up twice, and the second
+/// one starting, or either stopping, stopped the other.
 fn hardware_encoders_of(adapter: LUID, codec: VideoCodec) -> Result<Vec<IMFActivate>> {
+    // Waits for a list being made in the background: it is ready sooner than a new one.
+    let taken = LISTED.lock().unwrap().take_if(|l| l.adapter == adapter && l.codec == codec);
+    let encoders = match taken {
+        Some(listed) => listed.encoders,
+        None => {
+            let _media = Media::start()?;
+            unsafe { list_hardware(adapter, codec)? }
+        }
+    };
+    // The next encoder (another recording, the vertical canvas's) finds one ready.
+    let _ = std::thread::Builder::new().name("list-encoders".into()).spawn(move || {
+        super::sys::init_com();
+        let _ = list_ahead(adapter, codec);
+    });
+    Ok(encoders)
+}
+
+/// Lists the hardware encoders of `codec` on `adapter` for the next encoder, unless they are.
+fn list_ahead(adapter: LUID, codec: VideoCodec) -> Result<()> {
     // Held while listing: a recording that starts meanwhile waits for this list.
     let mut listed = LISTED.lock().unwrap();
-    if let Some(listed) = listed.as_ref().filter(|l| l.adapter == adapter && l.codec == codec) {
-        return Ok(listed.encoders.clone());
+    if listed.as_ref().is_some_and(|l| l.adapter == adapter && l.codec == codec) {
+        return Ok(());
     }
     let media = Media::start()?;
-    let encoders = unsafe {
+    let encoders = unsafe { list_hardware(adapter, codec)? };
+    *listed = Some(Listed { adapter, codec, encoders, _media: media });
+    Ok(())
+}
+
+/// New activation objects for the hardware encoders of `codec` on `adapter`.
+unsafe fn list_hardware(adapter: LUID, codec: VideoCodec) -> Result<Vec<IMFActivate>> {
+    unsafe {
         let mut attributes = None;
         MFCreateAttributes(&mut attributes, 1)?;
         let attributes = attributes.expect("MFCreateAttributes returned nothing");
@@ -717,10 +749,8 @@ fn hardware_encoders_of(adapter: LUID, codec: VideoCodec) -> Result<Vec<IMFActiv
         let mut count = 0;
         let flags = MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER;
         MFTEnum2(MFT_CATEGORY_VIDEO_ENCODER, flags, Some(&input), Some(&output), &attributes, &mut array, &mut count)?;
-        take_activates(array, count)
-    };
-    *listed = Some(Listed { adapter, codec, encoders: encoders.clone(), _media: media });
-    Ok(encoders)
+        Ok(take_activates(array, count))
+    }
 }
 
 /// Lists the hardware encoders of Windows' default graphics card, the one the screen is on unless
@@ -731,7 +761,7 @@ pub fn list_hardware_encoders_early() {
         super::sys::init_com();
         let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory1>() else { return };
         let Ok(desc) = factory.EnumAdapters1(0).and_then(|a| a.GetDesc1()) else { return };
-        let _ = hardware_encoders_of(desc.AdapterLuid, VideoCodec::H264);
+        let _ = list_ahead(desc.AdapterLuid, VideoCodec::H264);
     });
 }
 

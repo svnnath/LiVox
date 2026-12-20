@@ -1695,6 +1695,41 @@ mod tests {
     }
 
     #[test]
+    fn the_main_encoder_goes_on_while_the_vertical_one_starts_and_stops() {
+        let Ok((device, context)) = create_d3d_device() else {
+            return eprintln!("skipped, no D3D11 device");
+        };
+        let composition = Composition::capture_only((1, 1), None, false, None);
+        // The vertical canvas the size of the main one: both can take the same hardware encoder.
+        let shared = Arc::new(Shared::new(None, setup(true, CanvasSetup::Fixed { size: (320, 180), scale: false }), composition.clone()));
+        shared.set_vertical(Some(VerticalSetup { size: (320, 180), composition }));
+        let mut sink = Sink::new(Flags { shared: shared.clone() });
+        if let Err(e) = sink.frame(&device, &context, &solid(&device, (320, 180), [255, 0, 0, 255])) {
+            return eprintln!("skipped, no encoder here: {e}");
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !shared.encoder_ready.load(Ordering::Acquire) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        let main_stats = || shared.encoder.lock().unwrap().as_ref().unwrap().stats().0;
+        thread::sleep(Duration::from_millis(300));
+        let settings = EncoderSettings { output: (320, 180), ..small_vertical(0) };
+        shared.start_vertical_encoder(settings).unwrap();
+        thread::sleep(Duration::from_millis(500));
+        let with_vertical = main_stats();
+        shared.stop_vertical_encoder();
+        thread::sleep(Duration::from_millis(500));
+        let after = main_stats();
+        let error = shared.outputs.lock().unwrap().encoder_error().map(str::to_owned);
+        let encoder = shared.encoder.lock().unwrap().take().unwrap();
+        let _ = encoder.finish();
+        assert_eq!(error, None, "the main encoder failed");
+        // 30 fps: about 24 frames in 800 ms, 15 in the last 500.
+        assert!(with_vertical >= 15, "the main encoder stopped when the vertical one started: {with_vertical} frames");
+        assert!(after >= with_vertical + 8, "the main encoder stopped with the vertical one: {with_vertical} then {after} frames");
+    }
+
+    #[test]
     fn the_vertical_canvas_waits_for_the_main_encoder() {
         let Ok((device, _)) = create_d3d_device() else {
             return eprintln!("skipped, no D3D11 device");
